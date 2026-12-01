@@ -93,7 +93,7 @@ pub fn open(app: &AppHandle) {
 async fn open_async(app: AppHandle) -> Result<(), String> {
     static OPEN_LOCK: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
     let _guard = OPEN_LOCK.lock().await;
-    // WebView2 creation must run outside Windows UI and synchronous IPC callbacks.
+    // Dispatch window creation outside synchronous IPC callbacks.
     tauri::async_runtime::spawn_blocking(move || build_window(&app))
         .await
         .map_err(|error| error.to_string())?
@@ -117,9 +117,21 @@ fn build_window(app: &AppHandle) -> Result<(), String> {
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
+#[derive(serde::Serialize)]
+pub struct RuntimeConfig {
+    #[serde(flatten)]
+    config: Config,
+    #[cfg(target_os = "linux")]
+    platform: &'static str,
+}
+
 #[tauri::command]
-pub fn config_get(app: AppHandle) -> Config {
-    load(&app)
+pub fn config_get(app: AppHandle) -> RuntimeConfig {
+    RuntimeConfig {
+        config: load(&app),
+        #[cfg(target_os = "linux")]
+        platform: "linux",
+    }
 }
 #[tauri::command]
 pub async fn config_open(app: AppHandle) -> Result<(), String> {
@@ -191,7 +203,7 @@ mod tests {
 #[tauri::command]
 pub fn config_save(
     app: AppHandle,
-    mut config: Config,
+    config: Config,
     window: tauri::WebviewWindow,
 ) -> Result<(), String> {
     if window.label() != "settings" {
@@ -204,6 +216,7 @@ pub fn config_save(
     if config.widgets.iter().any(|id| !valid.contains(id)) {
         return Err("Widget tidak dikenal.".into());
     }
+    let mut config = config;
     config.widgets.sort();
     config.widgets.dedup();
     if config.features.sharing && !config.features.tray {
@@ -212,8 +225,34 @@ pub fn config_save(
     let root = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
-    std::fs::write(root.join("features.tmp"), bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(root.join("features.tmp"), root.join("features.json"))
-        .map_err(|e| e.to_string())?;
+    let temporary = root.join("features.tmp");
+    let target = root.join("features.json");
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(unix)]
+    std::fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    unsafe {
+        let wide = |path: &std::path::Path| -> Vec<u16> {
+            path.to_string_lossy()
+                .encode_utf16()
+                .chain(Some(0))
+                .collect()
+        };
+        let temporary_wide = wide(&temporary);
+        let target_wide = wide(&target);
+        windows::Win32::Storage::FileSystem::MoveFileExW(
+            windows::core::PCWSTR(temporary_wide.as_ptr()),
+            windows::core::PCWSTR(target_wide.as_ptr()),
+            windows::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
+                | windows::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
+        )
+        .map_err(|e| format!("Tidak dapat menyimpan konfigurasi: {e}"))?;
+    }
     app.restart();
 }

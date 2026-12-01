@@ -1,8 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   AnimatePresence,
   motion,
-  useAnimationControls,
   useReducedMotion,
   useSpring,
   useTransform,
@@ -15,9 +14,9 @@ export type HudView =
 
 type Props = {
   hud: HudView;
-  /** Increments on every key press; replays the 1 -> 1.18 -> 1 bump. */
+  /** Increments on every key press to refresh icon feedback. */
   pulse: number;
-  /** Increments when a key presses against 0 or 100; replays the wobble. */
+  /** Increments when a key presses against 0 or 100. */
   limit: number;
 };
 
@@ -49,24 +48,22 @@ export function HudContent({ hud, pulse, limit }: Props) {
   }, [percent, reduced, value]);
   const number = useTransform(value, (latest) => String(Math.round(latest)));
 
-  const bump = useAnimationControls();
+  const fillWidth = useTransform(value, (latest) => `${Math.min(100, Math.max(0, latest))}%`);
+  const iconScale = useSpring(1, SPRING_STEP);
+  const previousLimit = useRef(limit);
   useEffect(() => {
-    if (reduced || pulse === 0) return;
-    void bump.start({
-      scale: [1, 1.18, 1],
-      transition: { duration: 0.22, ease: "easeOut" },
-    });
-  }, [bump, pulse, reduced]);
-
-  const wobble = useAnimationControls();
-  useEffect(() => {
-    if (reduced || limit === 0) return;
-    void wobble.start({
-      rotate: [0, 6, -2, 0],
-      x: [0, 6, -2, 0],
-      transition: { duration: 0.28, ease: "easeInOut" },
-    });
-  }, [limit, reduced, wobble]);
+    const atLimit = limit > previousLimit.current;
+    previousLimit.current = limit;
+    if (reduced) {
+      iconScale.jump(1);
+      return;
+    }
+    if (pulse === 0) return;
+    // Retarget the existing spring so a held key cannot reset its scale.
+    iconScale.set(atLimit ? 1.1 : 1.06);
+    const timer = window.setTimeout(() => iconScale.set(1), 90);
+    return () => window.clearTimeout(timer);
+  }, [iconScale, limit, pulse, reduced]);
 
   const silent =
     hud.kind === "volume" && (hud.muted || hud.level <= 0);
@@ -75,12 +72,11 @@ export function HudContent({ hud, pulse, limit }: Props) {
 
   return (
     <div className="notch-hud">
-      <motion.div className="notch-hud-row" animate={bump}>
+      <div className="notch-hud-row">
+        <motion.div className="notch-hud-icon" data-muted={silent || undefined} style={{ scale: iconScale }}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={iconKey}
-            className="notch-hud-icon"
-            data-muted={silent || undefined}
             initial={{ opacity: 0, scale: 0.82 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.82 }}
@@ -96,22 +92,22 @@ export function HudContent({ hud, pulse, limit }: Props) {
             )}
           </motion.div>
         </AnimatePresence>
+        </motion.div>
 
-        <motion.div className="notch-hud-track" animate={wobble}>
+        <div className="notch-hud-track">
           <motion.div
             className="notch-hud-fill"
             data-kind={hud.kind}
             data-failed={hud.failed || undefined}
-            animate={{ width: `${percent}%` }}
-            transition={reduced ? { duration: 0 } : SPRING_STEP}
+            style={{ width: fillWidth }}
           />
-        </motion.div>
+        </div>
 
         <span className="notch-hud-value" data-failed={hud.failed || undefined}>
           <motion.span className="notch-hud-number">{number}</motion.span>
           <span className="notch-hud-unit">%</span>
         </span>
-      </motion.div>
+      </div>
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
       </span>

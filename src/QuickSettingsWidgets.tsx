@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { brightnessLabel, volumeCommand, volumeLabel, volumePercent } from "./quicksettings";
 import type { VolumeState } from "./quicksettings";
 
@@ -121,19 +121,35 @@ function CloseIcon() {
   );
 }
 
-export function QuickSettingsWidget() {
+export function QuickSettingsWidget({ active = true }: { active?: boolean }) {
   const fieldId = useId();
+  const reducedMotion = useReducedMotion() ?? false;
   const [vol, setVol] = useState<VolumeState>({ level: 0.5, muted: false });
   const [bright, setBright] = useState(50);
   const [brightSupported, setBrightSupported] = useState(true);
   const [dnd, setDnd] = useState(false);
+  const [dndSupported, setDndSupported] = useState(true);
+  const [actionError, setActionError] = useState("");
   const [powerMenu, setPowerMenu] = useState(false);
+  const [confirmShutdown, setConfirmShutdown] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setConfirmShutdown(false);
+      setPowerMenu(false);
+    }
+  }, [active]);
   useEffect(() => {
     if (!powerMenu) return;
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setPowerMenu(false); };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [powerMenu]);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirmShutdown) setConfirmShutdown(false);
+      else setPowerMenu(false);
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [powerMenu, confirmShutdown]);
   // A refused write must not look like a successful one: the value goes red and
   // the slider is re-read from Windows instead of keeping the optimistic level.
   const [volumeFailed, setVolumeFailed] = useState(false);
@@ -154,9 +170,10 @@ export function QuickSettingsWidget() {
         setBright(qs.brightness);
         setBrightSupported(qs.brightnessSupported);
         setDnd(qs.dnd);
+        setDndSupported(qs.dndSupported);
       })
       .catch(() => {
-        if (live) setBrightSupported(false);
+        if (live) { setBrightSupported(false); setDndSupported(false); }
       });
     return () => {
       live = false;
@@ -254,42 +271,67 @@ export function QuickSettingsWidget() {
   const toggleDnd = useCallback(() => {
     void invoke<boolean>("dnd_toggle")
       .then((res) => setDnd(res))
-      .catch(() => setDnd((prev) => !prev));
+      .catch((error) => setActionError(String(error)));
   }, []);
 
-  const handleLock = useCallback(() => {
-    void invoke("system_lock").catch(() => {});
-  }, []);
-
-  const handleSleep = useCallback(() => {
-    void invoke("system_sleep").catch(() => {});
-  }, []);
-
-  const handleHibernate = useCallback(() => {
-    void invoke("system_hibernate").catch(() => {});
-  }, []);
-
-  const handleShutdown = useCallback(() => {
-    void invoke("system_shutdown").catch(() => {});
-  }, []);
+  const powerAction = (command: string) => {
+    setActionError("");
+    void invoke(command).catch(error => setActionError(String(error)));
+  };
 
   return (
     <div className="notch-qs-widget">
+      {actionError && <span role="alert" className="notch-widget-notice">{actionError}</span>}
       <AnimatePresence mode="wait">
-        {powerMenu ? (
+        {powerMenu && confirmShutdown ? (
+          <motion.div
+            key="confirm-shutdown"
+            className="notch-qs-power-view notch-qs-confirm"
+            role="alertdialog"
+            aria-label="Konfirmasi matikan komputer"
+            initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: reducedMotion ? 1 : 0.95 }}
+            transition={{ duration: reducedMotion ? 0.08 : 0.15 }}
+          >
+            <p className="notch-qs-confirm-text">Matikan komputer sekarang?</p>
+            <div className="notch-qs-confirm-actions">
+              <button
+                type="button"
+                className="notch-qs-confirm-btn"
+                onClick={() => setConfirmShutdown(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="notch-qs-confirm-btn notch-qs-confirm-btn--danger"
+                onClick={() => {
+                  setConfirmShutdown(false);
+                  powerAction("system_shutdown");
+                }}
+              >
+                Matikan
+              </button>
+            </div>
+          </motion.div>
+        ) : powerMenu ? (
           <motion.div
             key="power"
             className="notch-qs-power-view"
-            initial={{ opacity: 0, scale: 0.95 }}
+            initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
+            exit={{ opacity: 0, scale: reducedMotion ? 1 : 0.95 }}
+            transition={{ duration: reducedMotion ? 0.08 : 0.15 }}
           >
             <div className="notch-qs-power-head">
               <button
                 type="button"
                 className="notch-qs-power-back"
-                onClick={() => setPowerMenu(false)}
+                onClick={() => {
+                  setConfirmShutdown(false);
+                  setPowerMenu(false);
+                }}
                 aria-label="Kembali"
                 title="Kembali"
               >
@@ -300,7 +342,7 @@ export function QuickSettingsWidget() {
               <button
                 type="button"
                 className="notch-qs-power-btn"
-                onClick={handleSleep}
+                onClick={() => powerAction("system_sleep")}
                 aria-label="Sleep"
                 title="Sleep"
               >
@@ -309,7 +351,7 @@ export function QuickSettingsWidget() {
               <button
                 type="button"
                 className="notch-qs-power-btn"
-                onClick={handleHibernate}
+                onClick={() => powerAction("system_hibernate")}
                 aria-label="Hibernasi"
                 title="Hibernasi"
               >
@@ -318,7 +360,7 @@ export function QuickSettingsWidget() {
               <button
                 type="button"
                 className="notch-qs-power-btn notch-qs-danger"
-                onClick={handleShutdown}
+                onClick={() => setConfirmShutdown(true)}
                 aria-label="Matikan komputer"
                 title="Matikan"
               >
@@ -333,7 +375,7 @@ export function QuickSettingsWidget() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
+            transition={{ duration: reducedMotion ? 0.08 : 0.15 }}
           >
             {/* Slider Volume */}
             <div className="notch-qs-row">
@@ -351,7 +393,7 @@ export function QuickSettingsWidget() {
               <span
                 className="notch-qs-value"
                 data-failed={volumeFailed ? "true" : "false"}
-                title={volumeFailed ? "Windows menolak perubahan volume" : undefined}
+                title={volumeFailed ? "Sistem menolak perubahan volume" : undefined}
               >
                 {volumeLabel(vol.level, vol.muted)}
               </span>
@@ -393,17 +435,17 @@ export function QuickSettingsWidget() {
               <button
                 type="button"
                 className={`notch-qs-btn${dnd ? " active" : ""}`}
-                onClick={toggleDnd}
+                onClick={toggleDnd} disabled={!dndSupported}
                 aria-pressed={dnd}
                 aria-label={dnd ? "Nonaktifkan DND" : "Aktifkan DND"}
-                title={dnd ? "DND Aktif" : "DND Mati"}
+                title={!dndSupported ? "DND tidak didukung di sistem ini" : dnd ? "DND Aktif" : "DND Mati"}
               >
                 <DndIcon active={dnd} />
               </button>
               <button
                 type="button"
                 className="notch-qs-btn"
-                onClick={handleLock}
+                onClick={() => powerAction("system_lock")}
                 aria-label="Kunci Layar"
                 title="Kunci Layar"
               >
@@ -453,7 +495,7 @@ function MetricLane({
   );
 }
 
-export function SystemMonitorWidget() {
+export function SystemMonitorWidget({ active = true }: { active?: boolean }) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [stats, setStats] = useState<SysStats>({
     cpuPercent: 0,
@@ -467,6 +509,7 @@ export function SystemMonitorWidget() {
   });
 
   useEffect(() => {
+    if (!active) return;
     let unmounted = false;
     const fetchStats = () => {
       void invoke<SysStats>("sysinfo_stats")
@@ -482,7 +525,7 @@ export function SystemMonitorWidget() {
       unmounted = true;
       clearInterval(id);
     };
-  }, []);
+  }, [active]);
 
   return (
     <div className="notch-sysmon-widget">

@@ -47,6 +47,13 @@
 .notch-stack .notch-qs-power-btn { min-width: 44px; height: 44px; background: transparent; color: #d4d4d8; border-radius: 999px; }
 .notch-stack .notch-qs-power-btn:hover { background: var(--widget-raised); color: var(--widget-text); }
 .notch-stack .notch-qs-power-btn.notch-qs-danger:hover { background: #8f2930; color: #fff; }
+.notch-stack .notch-qs-confirm { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.notch-stack .notch-qs-confirm-text { margin: 0; font-size: 12px; line-height: 16px; color: var(--widget-text); text-align: center; }
+.notch-stack .notch-qs-confirm-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.notch-stack .notch-qs-confirm-btn { min-width: 44px; height: 44px; border: 0; border-radius: 999px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; background: rgb(255 255 255 / .12); color: var(--widget-text); }
+.notch-stack .notch-qs-confirm-btn:hover { background: rgb(255 255 255 / .2); }
+.notch-stack .notch-qs-confirm-btn--danger { background: #b91c1c; color: #fff; }
+.notch-stack .notch-qs-confirm-btn--danger:hover { background: #991b1b; }
 
 /* A large countdown and one primary action keep focus on the remaining time. */
 .notch-stack .notch-pomodoro { display: flex; flex-direction: column; align-items: stretch; flex: 1; gap: 0; }

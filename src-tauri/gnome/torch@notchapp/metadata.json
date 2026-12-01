@@ -1,0 +1,6 @@
+{
+  "uuid": "torch@notchapp",
+  "name": "Torch",
+  "description": "Show the Torch notch over the panel clock.",
+  "shell-version": ["51"]
+}

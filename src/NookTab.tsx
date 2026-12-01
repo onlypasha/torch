@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { runtimeConfig } from "./config";
+import { invoke } from "@tauri-apps/api/core";
+import { isLinux, runtimeConfig } from "./config";
 import type { CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { PanInfo, Transition } from "framer-motion";
@@ -258,6 +259,7 @@ function MediaPanel({ nook }: { nook: NookModel }) {
   const { media } = nook;
   const caption = mediaCaption(media);
   const playing = media?.playing === true;
+  const eqPlaying = playing && nook.open;
 
   // One line, exactly like the reference's lyric row under the artist. The
   // rotating lyric widget still exists for people who want context around the
@@ -309,9 +311,9 @@ function MediaPanel({ nook }: { nook: NookModel }) {
               key={bar}
               className="notch-media-eq-bar"
               initial={false}
-              animate={playing ? { scaleY: [0.3, 1, 0.45, 0.9, 0.3] } : { scaleY: 0.25 }}
+              animate={eqPlaying ? { scaleY: [0.3, 1, 0.45, 0.9, 0.3] } : { scaleY: 0.25 }}
               transition={
-                playing
+                eqPlaying
                   ? { duration: 1.1, delay: bar * 0.12, ease: "easeInOut", repeat: Infinity }
                   : { duration: 0.2 }
               }
@@ -526,12 +528,12 @@ function LyricRows({ nook }: { nook: NookModel }) {
   );
 }
 
-function WidgetBody({ widget, nook }: { widget: WidgetId; nook: NookModel }) {
+function WidgetBody({ widget, nook, active }: { widget: WidgetId; nook: NookModel; active: boolean }) {
   return (
     <div className="notch-widget" data-widget={widget}>
       {widget !== "calendar" && widget !== "quicksettings" && widget !== "pomodoro" && widget !== "weather" && <span className="notch-widget-label">{WIDGET_LABEL[widget]}</span>}
-      {widget === "quicksettings" && <QuickSettingsWidget />}
-      {widget === "sysmon" && <SystemMonitorWidget />}
+      {widget === "quicksettings" && <QuickSettingsWidget active={active} />}
+      {widget === "sysmon" && <SystemMonitorWidget active={active} />}
       {widget === "calendar" && <CalendarWidget />}
       {widget === "pomodoro" && <PomodoroStack nook={nook} />}
       {widget === "lyric" && <LyricRows nook={nook} />}
@@ -649,7 +651,7 @@ function WidgetStack({
                 : undefined
             }
           >
-            <WidgetBody widget={widget} nook={nook} />
+            <WidgetBody widget={widget} nook={nook} active={active && nook.open} />
           </motion.div>
         );
       })}
@@ -808,6 +810,7 @@ export function Nook({ nook }: { nook: NookModel }) {
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<MenuState | null>(null);
+  const [settingsError, setSettingsError] = useState(false);
 
   const openMenu = useCallback((widget: WidgetId, target: HTMLElement) => {
     const base = root.current?.getBoundingClientRect();
@@ -853,7 +856,15 @@ export function Nook({ nook }: { nook: NookModel }) {
     >
       {runtimeConfig.features.media && <MediaPanel nook={nook} />}
       {nook.stack.length > 0 && <WidgetStack nook={nook} onMenu={openMenu} />}
-      {!runtimeConfig.features.media && nook.stack.length === 0 && <p className="nook-disabled">Pilih fitur dan widget melalui klik kanan → Konfigurasi NotchApp.</p>}
+      {!runtimeConfig.features.media && nook.stack.length === 0 && (isLinux ? (
+        <div className="nook-disabled">
+          <button type="button" className="notch-empty-settings" onClick={() => {
+            setSettingsError(false);
+            void invoke("config_open").catch(() => setSettingsError(true));
+          }}>Pilih widget di pengaturan</button>
+          {settingsError && <p role="alert">Pengaturan tidak dapat dibuka.</p>}
+        </div>
+      ) : <p className="nook-disabled">Pilih fitur dan widget melalui klik kanan → Konfigurasi NotchApp.</p>)}
       {nook.pinned.length > 0 && <PinnedColumn nook={nook} onMenu={openMenu} />}
 
       <AnimatePresence>

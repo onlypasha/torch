@@ -1,0 +1,45 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "NotchApp",
+        "width": 800,
+        "height": 320,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "shadow": false,
+        "focus": false,
+        "visible": false,
+        "skipTaskbar": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png"
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "xwayland",
+          "wireplumber",
+          "xdg-utils",
+          "libayatana-appindicator3-1"
+        ],
+        "files": {
+          "/usr/share/gnome-shell/extensions/torch@notchapp/metadata.json": "gnome/torch@notchapp/metadata.json",
+          "/usr/share/gnome-shell/extensions/torch@notchapp/extension.js": "gnome/torch@notchapp/extension.js"
+        }
+      }
+    }
+  }
+}

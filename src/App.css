@@ -16,6 +16,11 @@ body,
   /* Keep horizontal room for ears, including spring overshoot. Vertical
      clipping follows the animated height so autohide leaves no ears behind. */
   clip-path: inset(0 -32px 0 -32px);
+  contain: layout style;
+}
+
+[data-platform="linux"] .notch-shell {
+  clip-path: none;
 }
 
 .notch-shell::before,
@@ -54,6 +59,8 @@ body,
   height: 100%;
   overflow: hidden;
   border-radius: inherit;
+  contain: layout style paint;
+  transform: translateZ(0);
   /* One typographic voice for the whole slab, like the reference's SF stack
      replaced by the Windows optical sizes. */
   font-family:
@@ -239,15 +246,18 @@ body,
 
 .notch-panel {
   position: absolute;
-  inset: 8px 12px 12px;
+  top: 8px;
+  left: 50%;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+  contain: layout style paint;
+  will-change: transform, opacity;
 }
 
 .notch-panel--notification {
-  inset: 12px;
+  top: 12px;
 }
 
 .notch-tabbar {
@@ -316,6 +326,10 @@ body,
   height: 148px;
   overflow: hidden;
   position: relative;
+}
+
+.notch-tab-content--single {
+  flex: 1;
 }
 
 .notch-tab-panel {
@@ -433,6 +447,11 @@ body,
 .notch-glow {
   box-shadow: 0 8px 28px rgb(52 211 153 / 0.35);
   transition: box-shadow 250ms ease-out;
+}
+
+.notch-glow[data-active="false"] {
+  box-shadow: none;
+  visibility: hidden;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1035,6 +1054,16 @@ body,
   min-width: 0;
 }
 .nook-disabled { color:#9b9da5; font-size:13px; padding:22px; margin:0; }
+.notch-empty-settings {
+  padding: 7px 10px;
+  border: 1px solid #777b85;
+  border-radius: 6px;
+  color: #f1f2f4;
+  cursor: pointer;
+}
+.notch-empty-settings:hover { background: #34363c; }
+.notch-empty-settings:active { background: #454853; }
+.notch-empty-settings:focus-visible { outline: 2px solid #a5c7ff; outline-offset: 2px; }
 
 /* Media ------------------------------------------------------------------ */
 
@@ -1066,6 +1095,18 @@ body,
   transform: scale(1.15);
   transition: opacity 0.5s ease-out;
   pointer-events: none;
+}
+
+[data-platform="linux"] .notch-media-aura {
+  inset: 0;
+  filter: none;
+  transform: none;
+  background-image: radial-gradient(
+    circle at 22% 50%,
+    color-mix(in srgb, var(--cover-accent, #ffffff) 26%, transparent),
+    transparent 72%
+  ) !important;
+  opacity: 0.65;
 }
 
 .notch-media[data-playing="false"] .notch-media-aura {
@@ -1149,6 +1190,11 @@ body,
   border-radius: 6px;
   background: rgb(0 0 0 / 0.34);
   backdrop-filter: blur(4px);
+}
+
+[data-platform="linux"] .notch-media-eq {
+  background: rgb(0 0 0 / 0.56);
+  backdrop-filter: none;
 }
 
 .notch-media-eq-bar {

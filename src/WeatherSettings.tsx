@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isLinux } from "./config";
 import type { WeatherLocation } from "./weather";
 
 export function WeatherSettings({ location, followWindows, change }: { location: WeatherLocation | null; followWindows: boolean; change: (location: WeatherLocation, followWindows: boolean) => void }) {
@@ -26,8 +27,8 @@ export function WeatherSettings({ location, followWindows, change }: { location:
   };
   return <div className="config-weather">
     <p>Lokasi dipilih: <strong>{location?.name ?? "Belum diatur"}</strong></p>
-    <button type="button" className="config-weather-windows" disabled={pending} aria-pressed={!!location && followWindows} onClick={() => void windows()}>Gunakan lokasi Windows</button>
-    <p className="config-weather-detail">Windows akan meminta izin lokasi. Koordinat perkiraan dikirim ke Open-Meteo untuk mengambil cuaca. Lokasi dibaca ulang setiap pembaruan.</p>
+    <button type="button" className="config-weather-windows" disabled={pending} aria-pressed={!!location && followWindows} onClick={() => void windows()}>Gunakan lokasi {isLinux ? "GNOME" : "Windows"}</button>
+    <p className="config-weather-detail">{isLinux ? "GNOME" : "Windows"} akan meminta izin lokasi. Koordinat perkiraan dikirim ke Open-Meteo untuk mengambil cuaca. Lokasi dibaca ulang setiap pembaruan.</p>
     <form onSubmit={event => { event.preventDefault(); void search(); }}>
       <label htmlFor="weather-city">Atau cari kota manual</label>
       <div className="config-weather-search"><input id="weather-city" type="search" value={query} placeholder="Nama kota" minLength={2} maxLength={120} disabled={pending} onChange={event => { token.current++; setQuery(event.target.value); setResults([]); setSearched(false); }} /><button type="submit" disabled={pending || query.trim().length < 2}>{pending ? "Memeriksa…" : "Cari"}</button></div>

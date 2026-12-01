@@ -45,6 +45,7 @@ export type SeekGesture = {
 };
 
 export type NookModel = {
+  open: boolean;
   weather: WeatherModel;
   media: MediaState;
   /** Where the bar is drawn: the player's position, or a seek in flight. */
@@ -198,22 +199,24 @@ export function useNook(open: boolean): NookModel {
     };
   }, [clearPending, cancelSeek]);
 
-  // Paint the clock from the anchor every frame while the panel is open. The
-  // loop never stops early: a pause or a source-side seek changes the anchor,
-  // and the next frame must pick that up instead of freezing on old state.
+  // Paint the clock from the anchor only while media is actively playing in an
+  // open panel. Pausing or closing stops the rAF loop so App stays idle.
+  const mediaPlaying = media?.playing === true;
+  const mediaHasTimeline = media?.hasTimeline === true && (media?.durationMs ?? 0) > 0;
   useEffect(() => {
     if (!open || !runtimeConfig.features.media) return;
     const now = performance.now();
     const immediate = Math.round(playheadAt(anchorRef.current, now));
     setLocalClockMs(immediate);
+    if (!mediaPlaying || !mediaHasTimeline) return;
     let animId: number;
     let lastPaintMs = immediate;
     let lastPaintAt = now;
 
     const frame = (at: number) => {
-      // 30 updates a second is smoother than the WPF ticker and still keeps the
-      // words and the bar within a frame of the player's clock.
-      if (at - lastPaintAt >= 33) {
+      // 10 updates a second keeps the seekbar and synced lyrics responsive while
+      // avoiding 30fps full-App re-renders during expand/collapse animations.
+      if (at - lastPaintAt >= 100) {
         lastPaintAt = at;
         const rounded = Math.round(playheadAt(anchorRef.current, at));
         if (rounded !== lastPaintMs) {
@@ -226,7 +229,7 @@ export function useNook(open: boolean): NookModel {
 
     animId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animId);
-  }, [open]);
+  }, [open, mediaPlaying, mediaHasTimeline]);
 
   useEffect(() => {
     if (!runtimeConfig.features.media) return;
@@ -539,6 +542,7 @@ export function useNook(open: boolean): NookModel {
   );
 
   return {
+    open,
     weather,
     media,
     positionMs,

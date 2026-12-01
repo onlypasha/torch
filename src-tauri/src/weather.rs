@@ -1,7 +1,10 @@
 use crate::config::WeatherLocation;
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
-use tauri::{AppHandle, WebviewWindow};
+#[cfg(windows)]
+use tauri::AppHandle;
+use tauri::WebviewWindow;
+#[cfg(windows)]
 use windows::{
     Devices::Geolocation::{GeolocationAccessStatus, Geolocator, PositionAccuracy},
     Foundation::TimeSpan,
@@ -90,12 +93,14 @@ pub async fn weather_search(query: String) -> Result<Vec<WeatherLocation>, Strin
     Ok(locations)
 }
 
-async fn windows_location() -> Result<WeatherLocation, String> {
+#[cfg(windows)]
+async fn system_location() -> Result<WeatherLocation, String> {
     tauri::async_runtime::spawn_blocking(read_windows_location)
         .await
         .map_err(|_| "Pembacaan lokasi Windows terhenti.".to_owned())?
 }
 
+#[cfg(windows)]
 fn read_windows_location() -> Result<WeatherLocation, String> {
     use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
@@ -141,6 +146,7 @@ fn read_windows_location() -> Result<WeatherLocation, String> {
     Ok(location)
 }
 
+#[cfg(windows)]
 #[tauri::command]
 pub async fn weather_windows_location(
     app: AppHandle,
@@ -164,14 +170,47 @@ pub async fn weather_windows_location(
     if access != GeolocationAccessStatus::Allowed {
         return Err("Akses lokasi ditolak. Buka Pengaturan Windows > Privasi & keamanan > Lokasi, atau pilih kota manual.".into());
     }
-    windows_location().await
+    system_location().await
+}
+
+#[cfg(target_os = "linux")]
+async fn system_location() -> Result<WeatherLocation, String> {
+    use ashpd::desktop::location::{Accuracy, LocationProxy};
+    use futures_util::StreamExt;
+    let error = |e: ashpd::Error| format!("Lokasi GNOME tidak tersedia: {e}");
+    let portal = LocationProxy::new().await.map_err(error)?;
+    let session = portal.create_session(None, None, Some(Accuracy::City)).await.map_err(error)?;
+    let result = tokio::time::timeout(Duration::from_secs(90), async {
+        let mut updates = portal.receive_location_updated().await.map_err(error)?;
+        portal.start(&session, None).await.map_err(error)?.response().map_err(error)?;
+        let handle = serde_json::to_value(&session).map_err(|e| e.to_string())?;
+        while let Some(update) = updates.next().await {
+            if handle.as_str() == Some(update.session_handle().as_str()) {
+                let location = WeatherLocation { name: "Lokasi GNOME".into(),
+                    latitude: (update.latitude() * 100.).round() / 100.,
+                    longitude: (update.longitude() * 100.).round() / 100. };
+                location.validate()?;
+                return Ok(location);
+            }
+        }
+        Err("Lokasi GNOME tidak tersedia.".into())
+    }).await;
+    let _ = session.close().await;
+    result.map_err(|_| "Batas waktu permintaan lokasi terlampaui.".to_owned())?
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn weather_windows_location(window: WebviewWindow) -> Result<WeatherLocation, String> {
+    if window.label() != "settings" { return Err("Pilih lokasi dari pengaturan Torch.".into()); }
+    system_location().await
 }
 
 #[tauri::command]
 pub async fn weather_get(location: WeatherLocation, follow_windows: bool) -> Result<Value, String> {
     location.validate()?;
     let location = if follow_windows {
-        windows_location().await?
+        system_location().await?
     } else {
         location
     };
@@ -193,7 +232,7 @@ pub async fn weather_get(location: WeatherLocation, follow_windows: bool) -> Res
 
 #[tauri::command]
 pub fn weather_open_source() -> Result<(), String> {
-    std::process::Command::new("explorer.exe")
+    std::process::Command::new(if cfg!(windows) { "explorer.exe" } else { "xdg-open" })
         .arg("https://open-meteo.com/")
         .spawn()
         .map(|_| ())

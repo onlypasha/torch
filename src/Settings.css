@@ -29,6 +29,9 @@ html:has(.config-app), body:has(.config-app), #root:has(.config-app) { width:100
 .config-main footer { position:sticky;bottom:0;background:#161719;display:flex;gap:16px;align-items:center;justify-content:space-between;padding:18px 0;border-top:1px solid #34363b; }
 .config-main footer p { margin:0;font-size:12px;color:#c5c9d2; }.config-main footer small { display:block;color:#878d99;font-size:11px;margin-top:3px; }
 .config-save { flex:none;border:0;border-radius:7px;background:#537ec7;color:white;padding:10px 13px;font-weight:600!important; }
+.config-app--linux .config-save { background: #3e64a5; }
+.config-app--linux .config-save:hover:not(:disabled) { background: #466db0; }
+.config-app--linux .config-save:active:not(:disabled) { background: #35578e; }
 .config-app button:disabled { opacity:.45;cursor:default; }.config-app button:focus-visible { outline:2px solid #a5c7ff;outline-offset:3px; }.config-main .config-error { color:#ff9d9d; }
 @media(max-width:650px) { .config-app { grid-template-columns:1fr; }.config-sidebar { display:none; }.config-main { padding:24px 22px 0; } }
 @media(prefers-reduced-motion:reduce) { .config-switch:after { transition:none; } }

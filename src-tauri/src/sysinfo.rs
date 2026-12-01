@@ -39,7 +39,6 @@ static BRIGHTNESS_LEVEL: AtomicI32 = AtomicI32::new(50);
 /// new level, so two overlapping writes would each read the other's value and
 /// one of them would look like a failure.
 static BRIGHTNESS_WRITE: Mutex<()> = Mutex::new(());
-static DND_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Map a 0–100 slider position onto the display's own raw range.
 ///
@@ -113,11 +112,14 @@ mod win {
     }
 
     pub fn shutdown() -> Result<(), String> {
-        // Run standard shutdown command without force prompt
-        let _ = std::process::Command::new("shutdown")
+        use std::os::windows::process::CommandExt;
+        // Run standard shutdown command without flashing a console window.
+        std::process::Command::new("shutdown")
             .args(["/s", "/t", "0"])
-            .spawn();
-        Ok(())
+            .creation_flags(0x08000000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Gagal mematikan komputer: {error}"))
     }
 
     pub fn get_cpu_usage() -> f64 {
@@ -440,8 +442,8 @@ pub fn get_quick_settings() -> QuickSettingsState {
     QuickSettingsState {
         brightness: bri,
         brightness_supported: sup,
-        dnd: DND_ACTIVE.load(Ordering::Relaxed),
-        dnd_supported: true,
+        dnd: false,
+        dnd_supported: false,
     }
 }
 
@@ -472,11 +474,8 @@ pub fn watch_brightness() -> Option<i32> {
     }
 }
 
-pub fn toggle_dnd() -> bool {
-    let current = DND_ACTIVE.load(Ordering::Relaxed);
-    let next = !current;
-    DND_ACTIVE.store(next, Ordering::Relaxed);
-    next
+pub fn toggle_dnd() -> Result<bool, String> {
+    Err("Mode Jangan Ganggu belum didukung di Windows.".into())
 }
 
 pub fn action_lock() -> Result<(), String> {

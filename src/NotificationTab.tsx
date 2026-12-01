@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { NotificationModel } from "./useNotifications";
+import { isLinux } from "./config";
 import { notificationAge } from "./notifications";
 import type { NotificationItem } from "./notifications";
 import { NotificationAvatar } from "./NotificationAvatar";
@@ -87,12 +88,12 @@ export function NotificationTab({ notifications }: { notifications: Notification
   });
   const emptyTitle = allowed
     ? notifications.filter.mode === "selected" ? "Tidak ada notifikasi dari pilihan ini" : "Tidak ada notifikasi aktif"
-    : access === "unknown" ? "Aktifkan notifikasi Windows" : access === "denied" ? "Akses notifikasi ditolak" : "Notifikasi belum tersedia";
+    : access === "unknown" ? "Aktifkan notifikasi sistem" : access === "denied" ? "Akses notifikasi ditolak" : "Notifikasi belum tersedia";
   const emptyDetail = allowed
     ? notifications.filter.mode === "selected" ? "Ubah pilihan aplikasi untuk melihat notifikasi lain." : "Notifikasi baru akan muncul di sini."
-    : error || message || "Izinkan NotchApp membaca notifikasi Windows.";
+    : error || message || "Izinkan NotchApp membaca notifikasi sistem.";
 
-  return <section className="notch-notifications" aria-label="Notifikasi Windows" aria-busy={pending}>
+  return <section className="notch-notifications" aria-label="Notifikasi sistem" aria-busy={pending}>
     <header className="notification-heading">
       <span>Notifikasi{items.length > 0 && <small>{items.length}</small>}</span>
       <div className="notification-actions">
@@ -114,7 +115,7 @@ export function NotificationTab({ notifications }: { notifications: Notification
       <span className="notification-empty-icon"><Bell /></span>
       <span className="notification-empty-copy"><strong>{emptyTitle}</strong><small>{emptyDetail}</small></span>
       {access === "unknown" && <button type="button" className="notification-primary-action" disabled={pending} onClick={() => void perform("notifications_request_access")}>{pending ? "Memeriksa…" : "Berikan akses"}</button>}
-      {access === "denied" && <button type="button" className="notification-primary-action" onClick={() => void perform("notifications_settings")}>Pengaturan Windows</button>}
+      {access === "denied" && !isLinux && <button type="button" className="notification-primary-action" onClick={() => void perform("notifications_settings")}>Pengaturan sistem</button>}
       {access === "error" && <button type="button" className="notification-primary-action" disabled={pending} onClick={() => void perform("notifications_refresh")}>Coba lagi</button>}
     </div>}
 

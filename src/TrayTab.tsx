@@ -1,3 +1,4 @@
+import { isLinux } from "./config";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { TrayModel } from "./useTray";
@@ -117,7 +118,7 @@ export function TrayTab({ tray, onShare, sharingBusy = false }: { tray: TrayMode
           {current.length > 0 ? <>
             {onShare && <Tool name="share" label="Kirim file lewat LocalSend" disabled={busy || sharingBusy || chosen.some((item) => item.kind !== "file" || !item.available)} onClick={() => onShare(current)} />}
             <Tool name="open" label={single?.kind === "text" ? "Salin teks" : "Buka item"} disabled={busy || !single || !single.available} onClick={() => single && open(single)} />
-            <Tool name="reveal" label="Tampilkan di Explorer" disabled={busy || !single || !single.available || !["file", "folder"].includes(single.kind)} onClick={() => single && void tray.perform("tray_reveal", { id: single.id })} />
+            <Tool name="reveal" label={isLinux ? "Tampilkan di Berkas" : "Tampilkan di Explorer"} disabled={busy || !single || !single.available || !["file", "folder"].includes(single.kind)} onClick={() => single && void tray.perform("tray_reveal", { id: single.id })} />
             <Tool name="copy" label="Salin pilihan" disabled={busy || chosen.some((item) => !item.available)} onClick={() => void tray.perform("tray_copy", { ids: current }, "Pilihan disalin")} />
             <Tool name="remove" label="Keluarkan dari Tray" disabled={busy} onClick={() => void tray.perform("tray_remove", { ids: current }, "Dikeluarkan dari Tray")} />
           </> : tray.items.length > 0 && <Tool name="clear" label="Kosongkan Tray" disabled={busy} onClick={() => void tray.perform("tray_clear", undefined, "Tray dikosongkan")} />}
@@ -132,8 +133,16 @@ export function TrayTab({ tray, onShare, sharingBusy = false }: { tray: TrayMode
         onClick={(event) => { if (event.target === event.currentTarget) setSelected([]); }}>
         {tray.items.map((item) => <button key={item.id} type="button" className="tray-item" data-selected={current.includes(item.id)} data-missing={!item.available}
           aria-pressed={current.includes(item.id)} title={`${item.name}\n${item.value.slice(0, 300)}`} aria-label={`${item.name}, ${trayDetail(item)}`}
-          draggable={item.kind === "text" || item.kind === "link"}
+          draggable={isLinux && item.available || item.kind === "text" || item.kind === "link"}
           onDragStart={(event) => {
+            if (isLinux && (item.kind === "file" || item.kind === "folder")) {
+              const files = current.includes(item.id) ? chosen : [item];
+              if (files.some(file => !file.available || !["file", "folder"].includes(file.kind))) { event.preventDefault(); return; }
+              event.dataTransfer.effectAllowed = "copy";
+              event.dataTransfer.setData("text/uri-list", files.map(file => "file://" + file.value.split("/").map(encodeURIComponent).join("/")).join("\r\n"));
+              press.current = null; ignoreClick.current = true; tray.dragging.current = true;
+              return;
+            }
             if (item.kind !== "text" && item.kind !== "link") { event.preventDefault(); return; }
             press.current = null; ignoreClick.current = true; tray.dragging.current = true;
             event.dataTransfer.effectAllowed = "copy";
@@ -148,7 +157,7 @@ export function TrayTab({ tray, onShare, sharingBusy = false }: { tray: TrayMode
           onPointerUp={() => { press.current = null; }} onPointerCancel={() => { press.current = null; }}
           onPointerMove={(event) => {
             const start = press.current;
-            if (item.kind === "text" || item.kind === "link") return;
+            if (isLinux || item.kind === "text" || item.kind === "link") return;
             if (!start || !(event.buttons & 1) || busy || tray.dragging.current) return;
             if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
             press.current = null;

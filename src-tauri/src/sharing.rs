@@ -25,6 +25,11 @@ const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 const API: &str = "/api/localsend/v2";
 const FILE_LIMIT: usize = 128;
 const JSON_LIMIT: usize = 262_144;
+fn device_alias() -> String {
+    #[cfg(target_os = "linux")]
+    if let Ok(name) = std::fs::read_to_string("/proc/sys/kernel/hostname") { return name.trim().to_owned(); }
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Notch".into())
+}
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -118,7 +123,7 @@ impl Snapshot {
     fn unavailable(error: String) -> Self {
         Self {
             revision: 0,
-            alias: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Notch".into()),
+            alias: device_alias(),
             fingerprint: String::new(),
             server_running: false,
             discovering: false,
@@ -248,7 +253,10 @@ impl Identity {
             };
             let bytes = serde_json::to_vec(&disk).map_err(|e| e.to_string())?;
             use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
+            let mut options = std::fs::OpenOptions::new();
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options
                 .write(true)
                 .create_new(true)
                 .open(&path)
@@ -258,7 +266,7 @@ impl Identity {
                 .map_err(|e| e.to_string())?;
             disk
         };
-        let alias = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Notch".into());
+        let alias = device_alias();
         Ok(Self {
             fingerprint: fingerprint(&disk.certificate),
             alias,
@@ -269,7 +277,7 @@ impl Identity {
         DeviceInfo {
             alias: self.alias.clone(),
             version: "2.0".into(),
-            device_model: "Notch for Windows".into(),
+            device_model: if cfg!(windows) { "Notch for Windows" } else { "Notch for Linux" }.into(),
             device_type: "desktop".into(),
             fingerprint: self.fingerprint.clone(),
             port,

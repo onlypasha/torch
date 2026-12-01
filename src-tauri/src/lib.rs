@@ -1,4 +1,4 @@
-//! Windows notch overlay - foundation layer.
+//! Native notch overlay.
 //!
 //! This module owns everything native: window styling, positioning, the
 //! click-through state and the mouse hook. UI behaviour lives in the webview.
@@ -33,6 +33,8 @@
 use tauri::menu::{Menu, MenuItem};
 use tauri::{Manager, WebviewWindow};
 mod config;
+#[cfg(target_os = "linux")]
+mod linux;
 
 /// The window is deliberately larger than the widest panel: the opening
 /// spring overshoots by a few percent of its travel - the compact tab panel is
@@ -41,12 +43,15 @@ mod config;
 /// The margins are transparent and, while the panel is open, they are what the
 /// hook treats as "outside". Keep the reserved 800 logical width so no later
 /// step needs a resize and the blinking surface re-creation it would cause.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const INITIAL_WIDTH: f64 = 800.0;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const INITIAL_HEIGHT: f64 = 320.0;
 
 /// Startup silhouette: must match COLLAPSED in src/App.tsx. The frontend
 /// re-asserts the same values as soon as it mounts; this is only so the window
 /// does not swallow clicks in the first few frames after launch.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const INITIAL_NOTCH: (f64, f64) = (200.0, 34.0);
 
 #[cfg(all(test, target_os = "windows"))]
@@ -92,7 +97,7 @@ mod activity;
 #[cfg(target_os = "windows")]
 mod media;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "linux"))]
 mod tray;
 
 #[cfg(target_os = "windows")]
@@ -101,7 +106,7 @@ mod tray_drop;
 #[cfg(target_os = "windows")]
 mod tray_preview;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "linux"))]
 mod sharing;
 
 #[cfg(target_os = "windows")]
@@ -110,9 +115,10 @@ mod sharing_clipboard;
 #[cfg(target_os = "windows")]
 mod notifications;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "linux"))]
 mod weather;
 
+#[cfg(target_os = "windows")]
 mod sysinfo;
 
 #[cfg(target_os = "windows")]
@@ -123,6 +129,7 @@ mod volume;
 #[cfg(target_os = "windows")]
 mod keyboard;
 
+#[cfg(target_os = "windows")]
 mod hud;
 
 #[cfg(target_os = "windows")]
@@ -187,6 +194,7 @@ mod win {
 
 /// Position the window horizontally centred on its monitor and flush with the
 /// top edge. `width`/`height` are logical pixels.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn set_notch_size(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     let monitor = window
@@ -201,31 +209,15 @@ fn set_notch_size(window: WebviewWindow, width: f64, height: f64) -> Result<(), 
     let x = origin.x as f64 / scale + (logical_width - width) / 2.0;
     let y = origin.y as f64 / scale;
 
-    #[cfg(target_os = "windows")]
-    if let Some(hwnd) = win::raw(&window) {
-        return win::place(
-            hwnd,
-            (x * scale).round() as i32,
-            (y * scale).round() as i32,
-            (width * scale).round() as i32,
-            (height * scale).round() as i32,
-        )
-        .map_err(|e| e.to_string());
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        use tauri::{LogicalPosition, LogicalSize};
-        window
-            .set_size(LogicalSize::new(width, height))
-            .map_err(|e| e.to_string())?;
-        return window
-            .set_position(LogicalPosition::new(x, y))
-            .map_err(|e| e.to_string());
-    }
-
-    #[allow(unreachable_code)]
-    Err("no hwnd".into())
+    let hwnd = win::raw(&window).ok_or("no hwnd")?;
+    win::place(
+        hwnd,
+        (x * scale).round() as i32,
+        (y * scale).round() as i32,
+        (width * scale).round() as i32,
+        (height * scale).round() as i32,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Geometry of the current notch silhouette, in physical pixels. The hook needs
@@ -265,6 +257,7 @@ mod notch_geometry {
 /// pixels, and whether the window should be click-through. Collapsed is
 /// click-through (the hook feeds the webview the clicks instead); expanded
 /// keeps the whole window interactive.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn set_notch_hit(
     window: WebviewWindow,
@@ -272,30 +265,21 @@ fn set_notch_hit(
     height: f64,
     click_through: bool,
 ) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let scale = window.scale_factor().map_err(|e| e.to_string())?;
-        notch_geometry::set(
-            click_through,
-            (width * scale).round() as i32,
-            (height * scale).round() as i32,
-        );
-        win::set_click_through(&window, click_through);
-        // Reassert after changing extended styles, before the expansion starts.
-        // Preserving the old z-order can leave the panel behind the source app.
-        if !click_through {
-            if let Some(hwnd) = win::raw(&window) {
-                win::raise(hwnd).map_err(|error| error.to_string())?;
-            }
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    notch_geometry::set(
+        click_through,
+        (width * scale).round() as i32,
+        (height * scale).round() as i32,
+    );
+    win::set_click_through(&window, click_through);
+    // Reassert after changing extended styles, before the expansion starts.
+    // Preserving the old z-order can leave the panel behind the source app.
+    if !click_through {
+        if let Some(hwnd) = win::raw(&window) {
+            win::raise(hwnd).map_err(|error| error.to_string())?;
         }
-        return Ok(());
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (window, width, height, click_through);
-        Ok(())
-    }
+    Ok(())
 }
 
 // The window is WS_EX_NOACTIVATE, and while collapsed it is fully click-through,
@@ -610,30 +594,24 @@ mod autohide {
 }
 
 /// Kept as a plain function so `setup` and the commands share one code path.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn set_panel_open(open: bool) {
-    #[cfg(target_os = "windows")]
     mouse_hook::set_panel_open(open);
-    #[cfg(not(target_os = "windows"))]
-    let _ = open;
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn tray_set_active(active: bool) {
-    #[cfg(target_os = "windows")]
     keyboard::set_tray_active(active);
-    #[cfg(not(target_os = "windows"))]
-    let _ = active;
 }
 
 /// The webview reporting that it has applied the autohide state. Only needed so
 /// the mouse hook knows whether there is a notch to click.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn set_notch_hidden(hidden: bool) {
-    #[cfg(target_os = "windows")]
     autohide::set_hidden(hidden);
-    #[cfg(not(target_os = "windows"))]
-    let _ = hidden;
 }
 
 /// Menu id for the exit entry, matched in the menu event handler below.
@@ -643,14 +621,22 @@ const EXIT_MENU_ID: &str = "exit";
 /// runs on the main thread - `TrackPopupMenu` needs the thread that owns the
 /// window. Configuration opens in its own focusable window.
 #[tauri::command]
-fn show_notch_menu(window: WebviewWindow) -> Result<(), String> {
+fn show_notch_menu(window: WebviewWindow, keyboard: Option<bool>) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     mouse_hook::set_menu_open(true);
+    #[cfg(not(target_os = "linux"))]
+    let _ = keyboard;
 
     let shown = (|| -> tauri::Result<()> {
         let exit = MenuItem::with_id(window.app_handle(), EXIT_MENU_ID, "Keluar", true, None::<&str>)?;
         let settings = MenuItem::with_id(window.app_handle(), "settings", "Konfigurasi NotchApp…", true, None::<&str>)?;
         let menu = Menu::with_items(window.app_handle(), &[&settings, &exit])?;
+        #[cfg(target_os = "linux")]
+        if keyboard == Some(true) {
+            use gtk::prelude::WidgetExt;
+            let x = f64::from(window.gtk_window()?.allocated_width()) / 2.0;
+            return window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, INITIAL_NOTCH.1));
+        }
         window.popup_menu(&menu)
     })();
 
@@ -662,6 +648,7 @@ fn show_notch_menu(window: WebviewWindow) -> Result<(), String> {
 
 /// The webview's media transport buttons. The worker owns the WinRT session and
 /// runs the action on its own apartment, then polls again immediately.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn media_control(control: tauri::State<'_, media::Control>, action: String) -> Result<(), String> {
     media::command(&control, &action)
@@ -669,6 +656,7 @@ fn media_control(control: tauri::State<'_, media::Control>, action: String) -> R
 
 /// A seek is a *request*: the panel shows it optimistically, and the worker
 /// verifies it against the player before reporting back on `media-seek`.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn media_seek(
     control: tauri::State<'_, media::Control>,
@@ -679,11 +667,13 @@ fn media_seek(
     media::seek(&control, position_ms, token, expected)
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn media_shuffle(control: tauri::State<'_, media::Control>, active: bool) {
     media::shuffle(&control, active);
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn media_repeat(control: tauri::State<'_, media::Control>) {
     media::repeat(&control, true);
@@ -691,26 +681,31 @@ fn media_repeat(control: tauri::State<'_, media::Control>) {
 
 /// "The panel just opened": send the whole state, artwork included, instead of
 /// waiting for the next poll to notice a change.
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn media_snapshot(control: tauri::State<'_, media::Control>) {
     media::snapshot(&control);
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn media_polling(control: tauri::State<'_, media::Control>, active: bool) {
     media::set_polling(&control, active);
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn sysinfo_stats() -> sysinfo::SystemStats {
     sysinfo::get_stats()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn quicksettings_get() -> sysinfo::QuickSettingsState {
     sysinfo::get_quick_settings()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 async fn brightness_set(value: i32) -> Result<(), String> {
     // The write waits for the panel to settle; keep that off the IPC thread.
@@ -725,90 +720,46 @@ async fn brightness_set(value: i32) -> Result<(), String> {
     result
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
-fn dnd_toggle() -> bool {
+fn dnd_toggle() -> Result<bool, String> {
     sysinfo::toggle_dnd()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn system_lock() -> Result<(), String> {
     sysinfo::action_lock()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn system_sleep() -> Result<(), String> {
     sysinfo::action_sleep()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn system_hibernate() -> Result<(), String> {
     sysinfo::action_hibernate()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn system_shutdown() -> Result<(), String> {
     sysinfo::action_shutdown()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn volume_get() -> Result<volume::Volume, String> {
     volume::get()
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 fn volume_set(level: f32, muted: bool) -> Result<(), String> {
     volume::set(level, muted)
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn media_control(action: String) -> Result<(), String> {
-    let _ = action;
-    Err("media control is Windows-only".into())
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn media_seek(
-    position_ms: u64,
-    token: Option<u64>,
-    expected: Option<serde::de::IgnoredAny>,
-) -> Result<(), String> {
-    let _ = (position_ms, token, expected);
-    Err("media seek is Windows-only".into())
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn media_shuffle(active: bool) {
-    let _ = active;
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn media_repeat() {}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn media_snapshot() {}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn media_polling(active: bool) {
-    let _ = active;
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn volume_get() -> Result<(), String> {
-    Err("volume is Windows-only".into())
-}
-
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn volume_set(level: f32, muted: bool) -> Result<(), String> {
-    let _ = (level, muted);
-    Err("volume is Windows-only".into())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -821,13 +772,13 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            let config = config::load(app.handle());
             let window = app
                 .get_webview_window("main")
                 .ok_or("main window missing")?;
 
             #[cfg(target_os = "windows")]
             {
+                let config = config::load(app.handle());
                 win::apply_styles(&window);
                 mouse_hook::install(app.handle());
                 autohide::install(app.handle());
@@ -839,19 +790,25 @@ pub fn run() {
                 if config.features.sharing { app.manage(sharing::Store::new(app.handle().clone()).map_err(std::io::Error::other)?); }
                 if config.features.notifications { app.manage(notifications::install(app.handle().clone())); }
                 if config.features.tray { tray_drop::install(app.handle()); }
-            }
 
-            // Place it top-centre immediately so the first frames are already
-            // in the right spot instead of flashing at the default position.
-            set_notch_size(window.clone(), INITIAL_WIDTH, INITIAL_HEIGHT)
-                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
-
-            #[cfg(target_os = "windows")]
-            {
+                // Position it before the first frame so it doesn't flash elsewhere.
+                set_notch_size(window.clone(), INITIAL_WIDTH, INITIAL_HEIGHT)
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
                 let (w, h) = INITIAL_NOTCH;
                 win::set_click_through(&window, true);
                 let scale = window.scale_factor().unwrap_or(1.0);
                 notch_geometry::set(true, (w * scale).round() as i32, (h * scale).round() as i32);
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                let config = config::load(app.handle());
+                if config.features.tray { app.manage(tray::Store::load(app.handle()).map_err(std::io::Error::other)?); }
+                if config.features.sharing { app.manage(sharing::Store::new(app.handle().clone()).map_err(std::io::Error::other)?); }
+                if config.features.media { app.manage(linux::media::install(app.handle().clone())); }
+                if config.features.activity { linux::activity::install(app.handle().clone()); }
+                linux::desktop::setup(app)?;
+                linux::setup(&window)?;
             }
 
             Ok(())
@@ -860,57 +817,168 @@ pub fn run() {
             config::config_get,
             config::config_save,
             config::config_open,
+            #[cfg(target_os = "linux")]
+            linux::set_notch_hit,
+            #[cfg(any(windows, target_os = "linux"))]
             weather::weather_search,
+            #[cfg(any(windows, target_os = "linux"))]
             weather::weather_get,
+            #[cfg(any(windows, target_os = "linux"))]
             weather::weather_windows_location,
+            #[cfg(any(windows, target_os = "linux"))]
             weather::weather_open_source,
+            #[cfg(target_os = "windows")]
             set_notch_size,
+            #[cfg(target_os = "windows")]
             set_notch_hit,
+            #[cfg(target_os = "windows")]
             set_panel_open,
+            #[cfg(target_os = "windows")]
             set_notch_hidden,
+            #[cfg(target_os = "windows")]
             media_control,
+            #[cfg(target_os = "linux")]
+            linux::media::media_control,
+            #[cfg(target_os = "windows")]
             media_seek,
+            #[cfg(target_os = "linux")]
+            linux::media::media_seek,
+            #[cfg(target_os = "windows")]
             media_shuffle,
+            #[cfg(target_os = "linux")]
+            linux::media::media_shuffle,
+            #[cfg(target_os = "windows")]
             media_repeat,
+            #[cfg(target_os = "linux")]
+            linux::media::media_repeat,
+            #[cfg(target_os = "windows")]
             media_snapshot,
+            #[cfg(target_os = "linux")]
+            linux::media::media_snapshot,
+            #[cfg(target_os = "windows")]
             media_polling,
+            #[cfg(target_os = "linux")]
+            linux::media::media_polling,
+            #[cfg(any(windows, target_os = "linux"))]
             tray::tray_snapshot,
+            #[cfg(target_os = "windows")]
             tray_preview::tray_preview,
+            #[cfg(target_os = "linux")]
+            linux::tray::tray_preview,
+            #[cfg(target_os = "windows")]
             tray_set_active,
+            #[cfg(any(windows, target_os = "linux"))]
             sharing::sharing_snapshot,
+            #[cfg(target_os = "windows")]
             sharing_clipboard::sharing_add_peer_clipboard,
+            #[cfg(target_os = "linux")]
+            linux::tray::sharing_add_peer_clipboard,
+            #[cfg(any(windows, target_os = "linux"))]
             sharing::sharing_active,
+            #[cfg(any(windows, target_os = "linux"))]
             sharing::sharing_refresh,
+            #[cfg(any(windows, target_os = "linux"))]
             sharing::sharing_add_peer,
+            #[cfg(any(windows, target_os = "linux"))]
             sharing::sharing_send,
+            #[cfg(any(windows, target_os = "linux"))]
             sharing::sharing_cancel,
+            #[cfg(target_os = "windows")]
             notifications::notifications_snapshot,
+            #[cfg(target_os = "linux")]
+            linux::shell::notifications_snapshot,
+            #[cfg(target_os = "windows")]
             notifications::notifications_refresh,
+            #[cfg(target_os = "linux")]
+            linux::shell::notifications_refresh,
+            #[cfg(target_os = "windows")]
             notifications::notifications_request_access,
+            #[cfg(target_os = "linux")]
+            linux::shell::notifications_request_access,
+            #[cfg(target_os = "windows")]
             notifications::notifications_dismiss,
+            #[cfg(target_os = "linux")]
+            linux::shell::notifications_dismiss,
+            #[cfg(target_os = "windows")]
             notifications::notifications_clear,
+            #[cfg(target_os = "linux")]
+            linux::shell::notifications_clear,
+            #[cfg(target_os = "windows")]
             notifications::notifications_open,
+            #[cfg(target_os = "linux")]
+            linux::shell::notifications_open,
+            #[cfg(target_os = "windows")]
             notifications::notifications_settings,
+            #[cfg(any(windows, target_os = "linux"))]
             tray::tray_add_paths,
+            #[cfg(any(windows, target_os = "linux"))]
             tray::tray_add_text,
+            #[cfg(any(windows, target_os = "linux"))]
             tray::tray_remove,
+            #[cfg(any(windows, target_os = "linux"))]
             tray::tray_clear,
+            #[cfg(target_os = "windows")]
             tray::tray_open,
+            #[cfg(target_os = "linux")]
+            linux::tray::tray_open,
+            #[cfg(target_os = "windows")]
             tray::tray_reveal,
+            #[cfg(target_os = "linux")]
+            linux::tray::tray_reveal,
+            #[cfg(target_os = "windows")]
             tray::tray_copy,
+            #[cfg(target_os = "linux")]
+            linux::tray::tray_copy,
+            #[cfg(target_os = "windows")]
             tray::tray_paste,
+            #[cfg(target_os = "linux")]
+            linux::tray::tray_paste,
+            #[cfg(target_os = "windows")]
             tray::tray_pick_files,
+            #[cfg(target_os = "linux")]
+            linux::tray::tray_pick_files,
+            #[cfg(target_os = "windows")]
             tray::tray_start_drag,
+            #[cfg(target_os = "windows")]
             volume_get,
+            #[cfg(target_os = "linux")]
+            linux::controls::volume_get,
+            #[cfg(target_os = "windows")]
             volume_set,
+            #[cfg(target_os = "linux")]
+            linux::controls::volume_set,
+            #[cfg(target_os = "windows")]
             sysinfo_stats,
+            #[cfg(target_os = "linux")]
+            linux::controls::sysinfo_stats,
+            #[cfg(target_os = "windows")]
             quicksettings_get,
+            #[cfg(target_os = "linux")]
+            linux::controls::quicksettings_get,
+            #[cfg(target_os = "windows")]
             brightness_set,
+            #[cfg(target_os = "linux")]
+            linux::controls::brightness_set,
+            #[cfg(target_os = "windows")]
             dnd_toggle,
+            #[cfg(target_os = "linux")]
+            linux::controls::dnd_toggle,
+            #[cfg(target_os = "windows")]
             system_lock,
+            #[cfg(target_os = "linux")]
+            linux::controls::system_lock,
+            #[cfg(target_os = "windows")]
             system_sleep,
+            #[cfg(target_os = "linux")]
+            linux::controls::system_sleep,
+            #[cfg(target_os = "windows")]
             system_hibernate,
+            #[cfg(target_os = "linux")]
+            linux::controls::system_hibernate,
+            #[cfg(target_os = "windows")]
             system_shutdown,
+            #[cfg(target_os = "linux")]
+            linux::controls::system_shutdown,
             show_notch_menu
         ])
         .run(tauri::generate_context!())

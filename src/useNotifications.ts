@@ -24,7 +24,7 @@ export function useNotifications(active: boolean) {
   const perform = useCallback(async (command: string, args?: Record<string, unknown>) => {
     setPending(true); setError("");
     try { accept(await invoke<NotificationSnapshot>(command, args)); return true; }
-    catch (reason) { setError(typeof reason === "string" ? reason : "Notifikasi Windows tidak dapat dibaca."); return false; }
+    catch (reason) { setError(typeof reason === "string" ? reason : "Notifikasi sistem tidak dapat dibaca."); return false; }
     finally { setPending(false); }
   }, [accept]);
   useEffect(() => {

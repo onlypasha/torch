@@ -11,7 +11,7 @@ import type { TrayModel } from "./useTray";
 import { SharingTab } from "./SharingTab";
 import type { SharingModel } from "./useSharing";
 import { NotificationTab } from "./NotificationTab";
-import { runtimeConfig } from "./config";
+import { isLinux, runtimeConfig } from "./config";
 import type { NotificationModel } from "./useNotifications";
 
 /**
@@ -116,6 +116,14 @@ export function Panel({ active, onTab, nook, tray, sharing, notifications }: {
   };
 
   const tab = tabs.find(({ id }) => id === active) ?? tabs[0];
+
+  if (isLinux && tabs.length === 1) {
+    return (
+      <div className="notch-tab-content notch-tab-content--single">
+        <div className="notch-tab-panel"><Nook nook={nook} /></div>
+      </div>
+    );
+  }
 
   return (
     <>

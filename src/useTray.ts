@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { runtimeConfig } from "./config";
+import { isLinux, runtimeConfig } from "./config";
 import type { TrayMutation, TraySnapshot } from "./tray";
 
 export function useTray(active: boolean) {
@@ -16,7 +16,7 @@ export function useTray(active: boolean) {
   activeRef.current = active;
   const pasting = useRef(false);
   useEffect(() => {
-    if (!runtimeConfig.features.tray) return;
+    if (isLinux || !runtimeConfig.features.tray) return;
     void invoke("tray_set_active", { active }).catch(() => {});
     return () => { void invoke("tray_set_active", { active: false }).catch(() => {}); };
   }, [active]);

@@ -1,5 +1,5 @@
 export type NotificationItem = {
-  id: number; appId: string; appName: string; title: string; body: string;
+  id: number; silent?: boolean; appId: string; appName: string; title: string; body: string;
   createdAtMs: number; icon?: string | null; avatar?: string | null;
 };
 export type NotificationSnapshot = {

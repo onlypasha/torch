@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { Transition } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
-import { runtimeConfig } from "./config";
+import { isLinux, runtimeConfig } from "./config";
 import { listen } from "@tauri-apps/api/event";
 import {
   foldUsb,
@@ -866,7 +866,7 @@ export default function App() {
     const key = (item: NotificationItem) => `${item.id}:${item.createdAtMs}`;
     const next = new Set(notifications.allItems.map(key));
     const current = new Map(notifications.allItems.map((item) => [key(item), item]));
-    const fresh = notificationIds.current === null ? [] : notifications.items.filter((item) => !notificationIds.current!.has(key(item))).reverse();
+    const fresh = notificationIds.current === null ? [] : notifications.items.filter((item) => !item.silent && !notificationIds.current!.has(key(item))).reverse();
     notificationIds.current = next;
     setNotificationLive((previous) => {
       const sync = (old: NotificationItem) => {
@@ -994,6 +994,12 @@ export default function App() {
         else stops.push(unlisten);
       });
     };
+    if (isLinux) attach<{dx: number; y: number}>("notch-panel-click", ({ dx, y }) => {
+      const target = document.elementFromPoint(window.innerWidth / 2 + dx, y);
+      const control = target?.closest<HTMLElement>("button, input, [role=tab]");
+      control?.focus({ preventScroll: true });
+      control?.click();
+    });
     attach<HudVolume>("hud-volume", (event) =>
       showHud(
         {
@@ -1088,45 +1094,52 @@ export default function App() {
   };
   const arrivalExit: Transition = { duration: 0.12 };
 
-  const setHitArea = useCallback(async (state: Bar) => {
-    const size = state === "panel" ? panelSizeRef.current : BAR_SIZES[state];
+  const lastHitRef = useRef("");
+  const sendHit = useCallback(async (
+    size: { width: number; height: number; radius: number },
+    clickThrough: boolean,
+    focus = false,
+  ) => {
+    const key = `${size.width}|${size.height}|${size.radius}|${clickThrough ? 1 : 0}`;
+    if (!focus && lastHitRef.current === key) return;
+    lastHitRef.current = key;
     try {
       await invoke("set_notch_hit", {
         width: size.width,
         height: size.height,
-        // The tall bar is still a bar to click open, not a panel: only the
-        // expanded panel wants the window itself interactive.
-        clickThrough: state !== "panel",
+        radius: size.radius,
+        clickThrough,
+        ...(focus ? { focus: true } : {}),
       });
     } catch (err) {
+      if (lastHitRef.current === key) lastHitRef.current = "";
       console.error("set_notch_hit failed:", err);
     }
   }, []);
 
+  const setHitArea = useCallback(async (state: Bar) => {
+    const size = state === "panel" ? panelSizeRef.current : BAR_SIZES[state];
+    // The tall bar is still a bar to click open, not a panel: only the
+    // expanded panel wants the window itself interactive.
+    await sendHit(size, state !== "panel");
+  }, [sendHit]);
+
   useEffect(() => {
     if (!open) return;
-    const size = panelSize;
-    void invoke("set_notch_hit", {
-      width: size.width,
-      height: size.height,
-      clickThrough: false,
-    }).catch((err) => console.error("set_notch_hit failed:", err));
-  }, [open, panelSize]);
+    void sendHit(panelSize, false);
+  }, [open, panelSize, sendHit]);
 
   const openPanel = useCallback(async (tab: TabId = activeTab) => {
     wanted.current = true;
+    if (isLinux) setOpen(true);
     // Stop passing clicks through before the notch starts growing, otherwise
     // the panel would be click-through while it animates in.
     const size = recentNotification ? NOTIFICATION_EXPANDED
       : tab === "nook" ? { ...EXPANDED, width: nookWidth } : EXPANDED;
-    try {
-      await invoke("set_notch_hit", { width: size.width, height: size.height, clickThrough: false });
-    } catch (err) {
-      console.error("set_notch_hit failed:", err);
-    }
+    await sendHit(size, false, isLinux);
     if (!wanted.current) return; // reversed while the call was in flight
     setOpen(true);
-  }, [activeTab, nookWidth, recentNotification]);
+  }, [activeTab, nookWidth, recentNotification, sendHit]);
 
   const closePanel = useCallback(() => {
     wanted.current = false;
@@ -1207,9 +1220,9 @@ export default function App() {
    * panel is interactive, and from the low-level hook when the collapsed window
    * is click-through and the DOM sees nothing at all.
    */
-  const showMenu = useCallback(async () => {
+  const showMenu = useCallback(async (keyboard = false) => {
     try {
-      await invoke("show_notch_menu");
+      await invoke("show_notch_menu", keyboard ? { keyboard } : undefined);
     } catch (err) {
       console.error("show_notch_menu failed:", err);
     }
@@ -1279,6 +1292,7 @@ export default function App() {
   // Autohide: native polls the foreground window and tells us when the notch is
   // covered, and when the cursor is bumped back against the top edge.
   useEffect(() => {
+    if (isLinux) return;
     let stop: (() => void) | undefined;
     let disposed = false;
     void listen<boolean>("notch-autohide", (event) =>
@@ -1452,14 +1466,16 @@ export default function App() {
   // native does need to know is that there is no notch to click any more, or
   // the hook would go on swallowing presses aimed at the window on top.
   useEffect(() => {
+    if (isLinux) return;
     void invoke("set_notch_hidden", { hidden }).catch(() => {});
   }, [hidden]);
 
-  // Outside clicks come from the native low-level mouse hook.
   useEffect(() => {
     let stop: (() => void) | undefined;
     let disposed = false;
-    void listen("notch-click-outside", () => closePanel()).then((unlisten) => {
+    void listen("notch-click-outside", () => {
+      if (!isLinux || wanted.current) closePanel();
+    }).then((unlisten) => {
       if (disposed) unlisten();
       else stop = unlisten;
     });
@@ -1500,11 +1516,23 @@ export default function App() {
 
   // Keep the native click-outside hook aware of whether the panel is open.
   useEffect(() => {
+    if (isLinux) return;
     void invoke("set_panel_open", { open }).catch(() => {});
   }, [open]);
 
+  const glowActive =
+    charging ||
+    network?.phase === "connected" ||
+    usb?.phase === "ready" ||
+    bluetooth?.phase === "connected";
+  const panelInnerWidth = panelSize.width - 24;
+  const panelInnerHeight = panelSize.height - (recentNotification ? 24 : 20);
+
   return (
-    <div className="h-full w-full select-none bg-transparent">
+    <div
+      className="h-full w-full select-none bg-transparent"
+      data-platform={isLinux ? "linux" : "windows"}
+    >
       {/* The tall indicators cast a glow from a layer of its own: the shell clips
           itself - which is what keeps the ears tidy and slides the bar out of
           sight on autohide - and a clip-path would cut the shadow off with it.
@@ -1513,17 +1541,22 @@ export default function App() {
       <motion.div
         aria-hidden="true"
         initial={false}
-        animate={{
-          width: silhouette.width,
-          height: silhouette.height,
-          borderBottomLeftRadius: silhouette.radius,
-          borderBottomRightRadius: silhouette.radius,
-          opacity: charging || network?.phase === "connected" || usb?.phase === "ready" || bluetooth?.phase === "connected" ? 1 : 0,
-        }}
+        animate={
+          glowActive
+            ? {
+                width: silhouette.width,
+                height: silhouette.height,
+                borderBottomLeftRadius: silhouette.radius,
+                borderBottomRightRadius: silhouette.radius,
+                opacity: 1,
+              }
+            : { opacity: 0 }
+        }
         transition={{
           ...sizeTransition,
           opacity: { duration: 0.2 },
         }}
+        data-active={glowActive ? "true" : "false"}
         data-tone={bluetooth ? "bluetooth" : usb ? "usb" : network ? "network" : "power"}
         className="notch-glow pointer-events-none absolute top-0 left-1/2 -translate-x-1/2"
       />
@@ -1535,11 +1568,12 @@ export default function App() {
             ? activity.kind
             : ""
         }
-        role="button"
-        tabIndex={0}
-        aria-label="Notch"
-        aria-expanded={open}
+        role={isLinux && open ? undefined : "button"}
+        tabIndex={isLinux && open ? -1 : 0}
+        aria-label={isLinux && open ? undefined : "Notch"}
+        aria-expanded={isLinux && open ? undefined : open}
         aria-hidden={hidden}
+        style={{ "--ear-size": `${silhouette.ear}px` } as React.CSSProperties}
         initial={false}
         animate={{
           width: silhouette.width,
@@ -1548,12 +1582,11 @@ export default function App() {
           height: silhouette.height,
           borderBottomLeftRadius: silhouette.radius,
           borderBottomRightRadius: silhouette.radius,
-          "--ear-size": `${silhouette.ear}px`,
         }}
         transition={sizeTransition}
         onAnimationComplete={handleSettled}
         onMouseDown={(event) => {
-          if (event.button !== 0) return;
+          if (isLinux || event.button !== 0) return;
           // A press on a real control belongs to that control. Cancelling the
           // native mousedown would keep a range input's thumb from following
           // the pointer, which makes the Quick Settings sliders look dead.
@@ -1561,14 +1594,28 @@ export default function App() {
           event.preventDefault();
           pressNotch();
         }}
+        onClick={isLinux ? (event) => {
+          if (!isNativeControl(event.target)) pressNotch();
+        } : undefined}
         onContextMenu={(event) => {
           // Suppress the webview's own menu and show the notch menu instead.
           event.preventDefault();
           void showMenu();
         }}
         onKeyDown={(event) => {
+          if (isLinux && event.key === "Escape" && wanted.current) {
+            event.preventDefault();
+            closePanel();
+            event.currentTarget.focus();
+            return;
+          }
           // Enter/Space belong to focused child controls, not the shell.
           if (event.target !== event.currentTarget) return;
+          if (isLinux && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+            event.preventDefault();
+            void showMenu(true);
+            return;
+          }
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
           pressNotch();
@@ -1601,7 +1648,7 @@ export default function App() {
             initial={false}
             animate={{
               opacity: open || hudOn || notificationOn ? 0 : 1,
-              filter: open || hudOn || notificationOn ? "blur(6px)" : "blur(0px)",
+              filter: isLinux ? "none" : open || hudOn || notificationOn ? "blur(6px)" : "blur(0px)",
               scale: open || hudOn || notificationOn ? 0.95 : 1,
             }}
             transition={open || hudOn || notificationOn ? PANEL_EXIT : CONTENT_ENTER}
@@ -1743,16 +1790,24 @@ export default function App() {
               </motion.div>
             )}
           </AnimatePresence>
-          {/* The open panel: nav bar plus the active tab's
-              content. Enters late and small-blurred, exits quickly, exactly
-              like the clock row above it did when it was a placeholder. */}
+          {/* Keep Linux panel content mounted so the first expand does not
+              wait for WebKit to build the widget tree. Inert blocks focus and
+              clicks while the collapsed shell clips the hidden content. */}
           <AnimatePresence>
-            {open && (
+            {(open || isLinux) && (
               <motion.div
-                initial={{ opacity: 0, filter: "blur(8px)", scale: 0.92, y: -6 }}
-                animate={{ opacity: 1, filter: "blur(0px)", scale: 1, y: 0 }}
-                exit={{ opacity: 0, filter: "blur(6px)", transition: PANEL_EXIT }}
-                transition={PANEL_ENTER}
+                initial={{ opacity: 0, filter: isLinux ? "none" : "blur(8px)", scale: 0.92, y: -6 }}
+                animate={{ opacity: open ? 1 : 0, filter: isLinux ? "none" : "blur(0px)", scale: open ? 1 : 0.92, y: open ? 0 : -6 }}
+                aria-hidden={!open}
+                inert={!open}
+                style={{
+                  pointerEvents: open ? "auto" : "none",
+                  width: panelInnerWidth,
+                  height: panelInnerHeight,
+                  marginLeft: -panelInnerWidth / 2,
+                }}
+                exit={{ opacity: 0, filter: isLinux ? "none" : "blur(6px)", transition: PANEL_EXIT }}
+                transition={open ? PANEL_ENTER : PANEL_EXIT}
                 className={`notch-panel${recentNotification ? " notch-panel--notification" : ""}`}
               >
                 {recentNotification ? <NotificationInterruption item={recentNotification} queued={notificationLive.queue.length} onNext={showNextLiveNotification} onDismiss={dismissLiveNotification} onOpen={() => void openLiveNotification()} />
