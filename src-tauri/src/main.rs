@@ -27,7 +27,7 @@ fn claim_instance() -> Result<Option<gtk::gio::DBusConnection>, String> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
         .map_err(|e| e.to_string())?;
     // A restart briefly overlaps the exiting process and its replacement.
-    for _ in 0..20 {
+    for _ in 0..8 {
         let reply = bus
             .call_sync(
                 Some("org.freedesktop.DBus"),
@@ -46,6 +46,7 @@ fn claim_instance() -> Result<Option<gtk::gio::DBusConnection>, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    eprintln!("Torch sudah berjalan pada sesi ini.");
     Ok(None)
 }
 

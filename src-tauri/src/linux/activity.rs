@@ -248,8 +248,35 @@ fn update_devices(
 }
 
 pub fn install(app: AppHandle) {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+    if let Ok(bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
+        for (sender, iface, member) in [
+            ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties", "PropertiesChanged"),
+            ("org.freedesktop.NetworkManager", "org.freedesktop.NetworkManager", "StateChanged"),
+            ("org.bluez", "org.freedesktop.DBus.Properties", "PropertiesChanged"),
+            ("org.bluez", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded"),
+            ("org.bluez", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved"),
+            ("org.freedesktop.UPower", "org.freedesktop.DBus.Properties", "PropertiesChanged"),
+            ("org.freedesktop.UDisks2", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded"),
+            ("org.freedesktop.UDisks2", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved"),
+        ] {
+            let wake = tx.clone();
+            bus.signal_subscribe(
+                Some(sender),
+                Some(iface),
+                Some(member),
+                None,
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |_, _, _, _, _, _| {
+                    let _ = wake.try_send(());
+                },
+            );
+        }
+    }
     std::thread::spawn(move || {
         let (mut plugged, mut bt, mut devices, mut network_before) = (None, None, None, None);
+        let fallback = Duration::from_secs(15);
         loop {
             if let Some((now, level)) = power() {
                 if plugged.replace(now).is_some_and(|old| old != now) {
@@ -292,7 +319,15 @@ pub fn install(app: AppHandle) {
                     }
                 }
             }
-            std::thread::sleep(Duration::from_millis(1500));
+            match rx.recv_timeout(fallback) {
+                Ok(()) => {
+                    // Coalesce rapid bursts of D-Bus property changes into one scan.
+                    std::thread::sleep(Duration::from_millis(80));
+                    while rx.try_recv().is_ok() {}
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
 }

@@ -282,14 +282,8 @@ impl Reader {
                 continue;
             }
             let sender = self.sender.clone();
-            std::thread::spawn(move || {
-                let image = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .ok()
-                    .and_then(|runtime| {
-                        runtime.block_on(avatar::resolve(key.id, &key.app_id, key.created_at_ms))
-                    });
+            tauri::async_runtime::spawn(async move {
+                let image = avatar::resolve(key.id, &key.app_id, key.created_at_ms).await;
                 let _ = sender.send(Command::AvatarReady(key, image));
             });
         }

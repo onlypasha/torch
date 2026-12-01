@@ -304,7 +304,7 @@ export default class Torch extends Extension {
             icon: this._image(s.gicon), avatar: this._image(n.gicon),
             createdAtMs: n.datetime.to_unix() * 1000 + Math.floor(n.datetime.get_microsecond() / 1000),
             silent: !s.policy.showBanners && n.urgency !== MessageTray.Urgency.CRITICAL || n.urgency === MessageTray.Urgency.LOW,
-        })).sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 100);
+        })).sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 20);
         return {items, access: 'allowed', revision: GLib.get_monotonic_time(), updatedAtMs: Date.now(), message: ''};
     }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { Variants } from "framer-motion";
@@ -6,13 +6,14 @@ import { TAB_PILL_SPRING, TAB_SLIDE_PX, TAB_SWITCH_MS, TABS, tabDirection } from
 import type { TabId } from "./tabs";
 import { Nook } from "./NookTab";
 import type { NookModel } from "./useNook";
-import { TrayTab } from "./TrayTab";
 import type { TrayModel } from "./useTray";
-import { SharingTab } from "./SharingTab";
 import type { SharingModel } from "./useSharing";
-import { NotificationTab } from "./NotificationTab";
 import { isLinux, runtimeConfig } from "./config";
 import type { NotificationModel } from "./useNotifications";
+
+const TrayTab = lazy(() => import("./TrayTab").then((m) => ({ default: m.TrayTab })));
+const SharingTab = lazy(() => import("./SharingTab").then((m) => ({ default: m.SharingTab })));
+const NotificationTab = lazy(() => import("./NotificationTab").then((m) => ({ default: m.NotificationTab })));
 
 /**
  * The open panel's body: four tabs with retained models.
@@ -180,13 +181,17 @@ export function Panel({ active, onTab, nook, tray, sharing, notifications }: {
           >
             {tab.id === "nook" ? (
               <Nook nook={nook} />
-            ) : tab.id === "tray" ? (
-              <TrayTab tray={tray} onShare={runtimeConfig.features.sharing ? (ids) => { sharing.selectTrayFiles(ids); switchTab("sharing"); } : undefined} sharingBusy={sharing.busy} />
-            ) : tab.id === "sharing" ? (
-              <SharingTab sharing={sharing} tray={tray} onOpenTray={() => switchTab("tray")} />
-            ) : tab.id === "notification" ? (
-              <NotificationTab notifications={notifications} />
-            ) : null}
+            ) : (
+              <Suspense fallback={null}>
+                {tab.id === "tray" ? (
+                  <TrayTab tray={tray} onShare={runtimeConfig.features.sharing ? (ids) => { sharing.selectTrayFiles(ids); switchTab("sharing"); } : undefined} sharingBusy={sharing.busy} />
+                ) : tab.id === "sharing" ? (
+                  <SharingTab sharing={sharing} tray={tray} onOpenTray={() => switchTab("tray")} />
+                ) : tab.id === "notification" ? (
+                  <NotificationTab notifications={notifications} />
+                ) : null}
+              </Suspense>
+            )}
           </motion.div>
         </AnimatePresence>
       </div>

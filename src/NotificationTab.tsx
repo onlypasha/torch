@@ -54,7 +54,7 @@ export function NotificationTab({ notifications }: { notifications: Notification
   const filterPanel = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
   const [order, setOrder] = useState<number[]>([]);
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(timer); }, []);
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
     if (!filterOpen) return;
     filterPanel.current?.querySelector<HTMLInputElement>("input:checked")?.focus();

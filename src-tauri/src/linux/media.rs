@@ -157,6 +157,7 @@ fn cover(uri: &str) -> Option<String> {
 enum Action {
     Poll(bool),
     Snapshot,
+    Signal,
     Transport(&'static str),
     Shuffle(bool),
     Repeat,
@@ -247,18 +248,75 @@ fn apply(
 }
 
 pub fn install(app: AppHandle) -> Control {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
     let (tx, rx) = mpsc::channel::<Request>();
+    let signal_queued = Arc::new(AtomicBool::new(false));
+    if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        let wake_if_needed = |tx: &mpsc::Sender<Request>, flag: &AtomicBool| {
+            if !flag.swap(true, Ordering::AcqRel) {
+                let _ = tx.send(Request(Action::Signal, None));
+            }
+        };
+        let tx_owner = tx.clone();
+        let flag_owner = signal_queued.clone();
+        bus.signal_subscribe(
+            Some("org.freedesktop.DBus"),
+            Some("org.freedesktop.DBus"),
+            Some("NameOwnerChanged"),
+            Some("/org/freedesktop/DBus"),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, args| {
+                let is_mpris = args
+                    .child_value(0)
+                    .str()
+                    .is_some_and(|name| name.starts_with(PREFIX));
+                if is_mpris {
+                    wake_if_needed(&tx_owner, &flag_owner);
+                }
+            },
+        );
+        for (iface, member) in [
+            ("org.freedesktop.DBus.Properties", "PropertiesChanged"),
+            (PLAYER, "Seeked"),
+        ] {
+            let tx_sig = tx.clone();
+            let flag_sig = signal_queued.clone();
+            bus.signal_subscribe(
+                None,
+                Some(iface),
+                Some(member),
+                Some(PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |_, _, _, _, _, _| {
+                    wake_if_needed(&tx_sig, &flag_sig);
+                },
+            );
+        }
+    }
+    let worker_signal = signal_queued;
     std::thread::spawn(move || {
         let mut polling = false;
+        let mut playing = false;
         let mut preferred = String::new();
         let mut cached_cover = (String::new(), None);
         let mut previous = Value::Null;
         loop {
-            let received = rx.recv_timeout(Duration::from_millis(if polling { 800 } else { 2000 }));
+            let wait = match (polling, playing) {
+                (true, true) => Duration::from_millis(1200),
+                (true, false) => Duration::from_secs(5),
+                (false, true) => Duration::from_secs(15),
+                (false, false) => Duration::from_secs(30),
+            };
+            let received = rx.recv_timeout(wait);
             if matches!(received, Err(mpsc::RecvTimeoutError::Disconnected)) {
                 break;
             }
-            let force = received.is_ok();
+            let mut force = false;
             let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
                 continue;
             };
@@ -267,10 +325,19 @@ pub fn install(app: AppHandle) -> Control {
                 let result = match action {
                     Action::Poll(active) => {
                         polling = active;
+                        force = active;
                         Ok(())
                     }
-                    Action::Snapshot => Ok(()),
+                    Action::Snapshot => {
+                        force = true;
+                        Ok(())
+                    }
+                    Action::Signal => {
+                        worker_signal.store(false, Ordering::Release);
+                        Ok(())
+                    }
                     other => {
+                        force = true;
                         let r = apply(&bus, player.as_ref(), &app, other);
                         player = Player::discover(&bus, &preferred).ok().flatten();
                         r
@@ -281,7 +348,9 @@ pub fn install(app: AppHandle) -> Control {
                 }
             }
             let mut next = Value::Null;
+            playing = false;
             if let Some(p) = player {
+                playing = p.playing();
                 preferred.clone_from(&p.name);
                 next = p.payload();
                 let uri = p

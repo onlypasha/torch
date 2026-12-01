@@ -3,7 +3,6 @@ import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { setRuntimeConfig } from "./config";
 import type { AppBootstrap } from "./config";
-import "./App.css";
 
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 const View = React.lazy(() => location.search.includes("settings") ? import("./Settings") : import("./App"));

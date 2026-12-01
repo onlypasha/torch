@@ -56,7 +56,7 @@ const POLL_CLOSED: Duration = Duration::from_millis(1500);
 const MIN_REFRESH_GAP: Duration = Duration::from_millis(120);
 /// Album art above this is refused rather than copied into a data URL; Windows
 /// thumbnails are normally tens of kilobytes.
-const MAX_ART_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ART_BYTES: u64 = 1024 * 1024;
 /// Players publish the cover a moment after the metadata; retry a handful of
 /// polls before accepting that this track has none.
 const ART_RETRIES: u32 = 12;

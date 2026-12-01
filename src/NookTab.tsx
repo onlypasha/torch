@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isLinux, runtimeConfig } from "./config";
 import type { CSSProperties } from "react";
@@ -20,9 +20,10 @@ import {
 import type { PinVerdict, WidgetId } from "./nook";
 import type { NookModel, SeekGesture } from "./useNook";
 import { QuickSettingsWidget, SystemMonitorWidget } from "./QuickSettingsWidgets";
-import { CalendarWidget } from "./CalendarWidget";
-import { WeatherWidget } from "./WeatherWidget";
 import "./NookWidgets.css";
+
+const CalendarWidget = lazy(() => import("./CalendarWidget").then((m) => ({ default: m.CalendarWidget })));
+const WeatherWidget = lazy(() => import("./WeatherWidget").then((m) => ({ default: m.WeatherWidget })));
 
 /**
  * The Nook tab: fixed media panel, the rotating widget stack and (when any
@@ -534,10 +535,10 @@ function WidgetBody({ widget, nook, active }: { widget: WidgetId; nook: NookMode
       {widget !== "calendar" && widget !== "quicksettings" && widget !== "pomodoro" && widget !== "weather" && <span className="notch-widget-label">{WIDGET_LABEL[widget]}</span>}
       {widget === "quicksettings" && <QuickSettingsWidget active={active} />}
       {widget === "sysmon" && <SystemMonitorWidget active={active} />}
-      {widget === "calendar" && <CalendarWidget />}
+      {widget === "calendar" && <Suspense fallback={null}><CalendarWidget /></Suspense>}
       {widget === "pomodoro" && <PomodoroStack nook={nook} />}
       {widget === "lyric" && <LyricRows nook={nook} />}
-      {widget === "weather" && <WeatherWidget weather={nook.weather} />}
+      {widget === "weather" && <Suspense fallback={null}><WeatherWidget weather={nook.weather} /></Suspense>}
     </div>
   );
 }
@@ -693,7 +694,7 @@ function PinnedBody({ widget, nook }: { widget: WidgetId; nook: NookModel }) {
     );
   }
   if (widget === "weather") {
-    return <WeatherWidget weather={nook.weather} compact />;
+    return <Suspense fallback={null}><WeatherWidget weather={nook.weather} compact /></Suspense>;
   }
   return null;
 }

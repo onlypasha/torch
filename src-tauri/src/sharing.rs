@@ -351,9 +351,11 @@ pub struct Store {
 struct Core {
     identity: Identity,
     client: reqwest::Client,
+    pinned_clients: Mutex<HashMap<String, reqwest::Client>>,
     state: Mutex<Snapshot>,
     emit: Arc<dyn Fn(Snapshot) + Send + Sync>,
     cancel: Mutex<Option<CancellationToken>>,
+    stop_token: Mutex<Option<CancellationToken>>,
     active: AtomicBool,
     started: AtomicBool,
     start_lock: tokio::sync::Mutex<()>,
@@ -409,9 +411,11 @@ impl Core {
         Ok(Arc::new(Self {
             identity,
             client,
+            pinned_clients: Mutex::new(HashMap::new()),
             state: Mutex::new(snapshot),
             emit,
             cancel: Mutex::new(None),
+            stop_token: Mutex::new(None),
             active: AtomicBool::new(false),
             started: AtomicBool::new(false),
             start_lock: tokio::sync::Mutex::new(()),
@@ -420,6 +424,40 @@ impl Core {
             sequence: AtomicU64::new(1),
             last_progress: AtomicU64::new(0),
         }))
+    }
+    fn client_for(&self, expected: Option<&str>) -> Result<reqwest::Client, String> {
+        let Some(expected) = expected.filter(|s| !s.is_empty()) else {
+            return Ok(self.client.clone());
+        };
+        let key = expected.to_ascii_lowercase();
+        {
+            let cache = self.pinned_clients.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = cache.get(&key) {
+                return Ok(existing.clone());
+            }
+        }
+        let created = http_client(&self.identity, Some(&key))?;
+        let mut cache = self.pinned_clients.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= 16 {
+            if let Some(first) = cache.keys().next().cloned() {
+                cache.remove(&first);
+            }
+        }
+        cache.insert(key, created.clone());
+        Ok(created)
+    }
+    fn stop(&self) {
+        if !self.started.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(token) = self.stop_token.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            token.cancel();
+        }
+        *self.udp.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.update(|s| {
+            s.server_running = false;
+            s.discovering = false;
+        });
     }
     fn snapshot(&self) -> Snapshot {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -496,15 +534,25 @@ impl Core {
             .with_single_cert(vec![cert], key.into())
             .map_err(|e| e.to_string())?;
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-        self.started.store(true, Ordering::Relaxed);
+        let shutdown = CancellationToken::new();
+        *self.stop_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(shutdown.clone());
+        self.started.store(true, Ordering::SeqCst);
         self.update(|s| {
             s.server_running = true;
             s.diagnostic = String::new();
         });
         let core = self.clone();
+        let shutdown_tcp = shutdown.clone();
         tauri::async_runtime::spawn(async move {
             let slots = Arc::new(tokio::sync::Semaphore::new(16));
-            while let Ok((stream, remote)) = listener.accept().await {
+            loop {
+                let accepted = tokio::select! {
+                    _ = shutdown_tcp.cancelled() => break,
+                    result = listener.accept() => result,
+                };
+                let Ok((stream, remote)) = accepted else {
+                    break;
+                };
                 let Ok(permit) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
@@ -529,10 +577,15 @@ impl Core {
                 let udp = Arc::new(udp);
                 *self.udp.lock().unwrap() = Some(udp.clone());
                 let core = self.clone();
+                let shutdown_udp = shutdown.clone();
                 tauri::async_runtime::spawn(async move {
                     let mut bytes = vec![0; 65536];
                     loop {
-                        let Ok((len, remote)) = udp.recv_from(&mut bytes).await else {
+                        let received = tokio::select! {
+                            _ = shutdown_udp.cancelled() => break,
+                            result = udp.recv_from(&mut bytes) => result,
+                        };
+                        let Ok((len, remote)) = received else {
                             break;
                         };
                         let Ok(info) = serde_json::from_slice::<DeviceInfo>(&bytes[..len]) else {
@@ -561,11 +614,15 @@ impl Core {
             }
         }
         let core = self.clone();
+        let shutdown_tick = shutdown;
         tauri::async_runtime::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(30));
             tick.tick().await;
             loop {
-                tick.tick().await;
+                tokio::select! {
+                    _ = shutdown_tick.cancelled() => break,
+                    _ = tick.tick() => {}
+                }
                 core.update(|s| {
                     s.peers
                         .retain(|p| now_ms().saturating_sub(p.last_seen_ms) < 300_000)
@@ -620,11 +677,7 @@ impl Core {
         preferred: Option<&str>,
         expected: Option<&str>,
     ) -> Result<(), String> {
-        let client = if expected.is_some_and(|v| !v.is_empty()) {
-            http_client(&self.identity, expected)?
-        } else {
-            self.client.clone()
-        };
+        let client = self.client_for(expected)?;
         let protocols = match preferred {
             Some("http") => vec!["http"],
             Some("https") => vec!["https"],
@@ -990,6 +1043,9 @@ impl Core {
         } else {
             self.update(|s| s.transfer.state = "succeeded".into());
         }
+        if !self.active.load(Ordering::Relaxed) {
+            self.stop();
+        }
         result
     }
     async fn transfer(
@@ -998,7 +1054,7 @@ impl Core {
         files: Vec<SharedFile>,
         cancel: CancellationToken,
     ) -> Result<(), String> {
-        let client = http_client(&self.identity, Some(&peer.fingerprint))?;
+        let client = self.client_for(Some(&peer.fingerprint))?;
         let mut metadata = HashMap::new();
         let mut staged = HashMap::new();
         for file in files {
@@ -1179,6 +1235,11 @@ pub async fn sharing_active(active: bool, store: State<'_, Store>) -> Result<Sna
     if active {
         core.start().await?;
         let _ = core.announce().await;
+    } else if !core.snapshot().transfer.busy() {
+        let _guard = core.start_lock.lock().await;
+        if !core.active.load(Ordering::Relaxed) && !core.snapshot().transfer.busy() {
+            core.stop();
+        }
     }
     Ok(core.snapshot())
 }
@@ -1776,5 +1837,20 @@ mod tests {
             Some(expected_receiver.as_str())
         );
         task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stopping_sharing_releases_server_and_allows_clean_restart() {
+        let dir = Scratch::new();
+        let (core, _) = core(&dir.0);
+        core.start().await.unwrap();
+        assert!(core.snapshot().server_running);
+        core.stop();
+        assert!(!core.snapshot().server_running);
+        // Allow spawned loops to exit on cancellation and drop sockets cleanly.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        core.start().await.unwrap();
+        assert!(core.snapshot().server_running);
+        core.stop();
     }
 }

@@ -65,7 +65,10 @@ pub(super) fn install(window: &WebviewWindow, notifications: bool) {
             use std::sync::atomic::Ordering::SeqCst;
             let id = generation.fetch_add(1, SeqCst) + 1;
             glib::MainContext::default().spawn_local(async move {
-                while generation.load(SeqCst) == id {
+                let mut delay_secs = 1u32;
+                let mut attempts = 0u32;
+                while generation.load(SeqCst) == id && attempts < 8 {
+                    attempts += 1;
                     let state = *window.state::<Arc<Mutex<InputArea>>>().lock().unwrap();
                     let args = (
                         notifications,
@@ -99,7 +102,8 @@ pub(super) fn install(window: &WebviewWindow, notifications: bool) {
                         }
                         break;
                     }
-                    glib::timeout_future_seconds(1).await;
+                    glib::timeout_future_seconds(delay_secs).await;
+                    delay_secs = (delay_secs * 2).min(30);
                 }
             });
         },

@@ -35,14 +35,17 @@ export function useWeather() {
     active.current = true;
     if (!enabled || !location) return () => { active.current = false; };
     void refresh();
-    const tick = () => {
-      setNow(Date.now());
+    const checkRefresh = () => {
       if (Date.now() - lastAttempt.current >= WEATHER_REFRESH_MS) void refresh();
     };
-    const id = window.setInterval(tick, 60_000);
-    window.addEventListener("focus", tick);
-    window.addEventListener("online", tick);
-    return () => { active.current = false; window.clearInterval(id); window.removeEventListener("focus", tick); window.removeEventListener("online", tick); };
+    const onWake = () => {
+      setNow(Date.now());
+      checkRefresh();
+    };
+    const id = window.setInterval(checkRefresh, 60_000);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
+    return () => { active.current = false; window.clearInterval(id); window.removeEventListener("focus", onWake); window.removeEventListener("online", onWake); };
   }, [enabled, location, refresh]);
   return { data, busy, error, location, followWindows, stale: !!data && (!!error || now - data.currentAt > WEATHER_STALE_MS), refresh: () => void refresh(true) };
 }

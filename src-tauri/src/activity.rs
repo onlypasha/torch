@@ -70,7 +70,7 @@ const POWER_PERIOD: Duration = Duration::from_millis(1000);
 /// Short on purpose: an association can be over inside two seconds, and the
 /// indicator shows a phase of its own while one is in flight.
 const NETWORK_PERIOD: Duration = Duration::from_millis(1000);
-const USB_PERIOD: Duration = Duration::from_millis(500);
+const USB_PERIOD: Duration = Duration::from_millis(1000);
 const USB_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Minimum age before metadata can complete. Detection/removal are not delayed:

@@ -52,7 +52,7 @@ pub fn install(app: &AppHandle) {
 
     let emitter = app.clone();
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(250));
         let Some(level) = poll() else { continue };
         let last = LAST.load(Ordering::Relaxed);
         if last != level {

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import "./App.css";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { Transition } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
@@ -17,8 +18,11 @@ import type { UsbPayload, UsbState, UsbPhase } from "./usb";
 import { UsbContent } from "./UsbContent";
 import { BluetoothContent } from "./BluetoothContent";
 import { Panel } from "./Panel";
-import { NotificationInterruption } from "./NotificationTab";
 import { CollapsedNotification } from "./CollapsedNotification";
+
+const NotificationInterruption = lazy(() =>
+  import("./NotificationTab").then((m) => ({ default: m.NotificationInterruption })),
+);
 import { useNook } from "./useNook";
 import { nookPanelWidth } from "./nook";
 import { useTray } from "./useTray";
@@ -1810,8 +1814,11 @@ export default function App() {
                 transition={open ? PANEL_ENTER : PANEL_EXIT}
                 className={`notch-panel${recentNotification ? " notch-panel--notification" : ""}`}
               >
-                {recentNotification ? <NotificationInterruption item={recentNotification} queued={notificationLive.queue.length} onNext={showNextLiveNotification} onDismiss={dismissLiveNotification} onOpen={() => void openLiveNotification()} />
-                  : <Panel active={activeTab} onTab={setActiveTab} nook={nook} tray={tray} sharing={sharing} notifications={notifications} />}
+                {recentNotification ? (
+                  <Suspense fallback={null}>
+                    <NotificationInterruption item={recentNotification} queued={notificationLive.queue.length} onNext={showNextLiveNotification} onDismiss={dismissLiveNotification} onOpen={() => void openLiveNotification()} />
+                  </Suspense>
+                ) : <Panel active={activeTab} onTab={setActiveTab} nook={nook} tray={tray} sharing={sharing} notifications={notifications} />}
               </motion.div>
             )}
           </AnimatePresence>

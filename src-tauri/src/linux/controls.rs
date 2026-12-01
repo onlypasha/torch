@@ -108,20 +108,30 @@ pub struct Volume {
     muted: bool,
 }
 
+static LAST_MUTED: Mutex<Option<bool>> = Mutex::new(None);
+
 #[tauri::command]
 pub async fn volume_get() -> Result<Volume, String> {
-    let value = run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
+    let value = tauri::async_runtime::spawn_blocking(|| {
+        run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let mut fields = value
         .strip_prefix("Volume: ")
         .ok_or("Volume tidak tersedia")?
         .split_whitespace();
-    Ok(Volume {
+    let volume = Volume {
         level: fields
             .next()
             .and_then(|s| s.parse().ok())
             .ok_or("Volume tidak tersedia")?,
         muted: fields.next() == Some("[MUTED]"),
-    })
+    };
+    if let Ok(mut cached) = LAST_MUTED.lock() {
+        *cached = Some(volume.muted);
+    }
+    Ok(volume)
 }
 
 #[tauri::command]
@@ -129,21 +139,34 @@ pub async fn volume_set(level: f32, muted: bool) -> Result<(), String> {
     if !level.is_finite() || !(0.0..=1.0).contains(&level) {
         return Err("Volume tidak valid".into());
     }
-    static WRITE: Mutex<()> = Mutex::new(());
-    let _guard = WRITE.lock().map_err(|e| e.to_string())?;
-    run(
-        "wpctl",
-        &["set-volume", "@DEFAULT_AUDIO_SINK@", &level.to_string()],
-    )?;
-    run(
-        "wpctl",
-        &[
-            "set-mute",
-            "@DEFAULT_AUDIO_SINK@",
-            if muted { "1" } else { "0" },
-        ],
-    )?;
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        static WRITE: Mutex<()> = Mutex::new(());
+        let _guard = WRITE.lock().map_err(|e| e.to_string())?;
+        run(
+            "wpctl",
+            &["set-volume", "@DEFAULT_AUDIO_SINK@", &level.to_string()],
+        )?;
+        let needs_mute_write = LAST_MUTED
+            .lock()
+            .map(|cached| *cached != Some(muted))
+            .unwrap_or(true);
+        if needs_mute_write {
+            run(
+                "wpctl",
+                &[
+                    "set-mute",
+                    "@DEFAULT_AUDIO_SINK@",
+                    if muted { "1" } else { "0" },
+                ],
+            )?;
+            if let Ok(mut cached) = LAST_MUTED.lock() {
+                *cached = Some(muted);
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 const SCREEN: &str = "org.gnome.SettingsDaemon.Power.Screen";

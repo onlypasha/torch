@@ -514,13 +514,24 @@ export function SystemMonitorWidget({ active = true }: { active?: boolean }) {
     const fetchStats = () => {
       void invoke<SysStats>("sysinfo_stats")
         .then((res) => {
-          if (!unmounted) { setStats(res); setStatus("ready"); }
+          if (unmounted) return;
+          setStats((prev) =>
+            Math.round(prev.cpuPercent) === Math.round(res.cpuPercent) &&
+            Math.round(prev.memPercent) === Math.round(res.memPercent) &&
+            prev.memUsedGb.toFixed(1) === res.memUsedGb.toFixed(1) &&
+            Math.round(prev.diskPercent) === Math.round(res.diskPercent) &&
+            Math.round(prev.diskUsedGb) === Math.round(res.diskUsedGb) &&
+            prev.diskLabel === res.diskLabel
+              ? prev
+              : res,
+          );
+          setStatus("ready");
         })
         .catch(() => { if (!unmounted) setStatus("error"); });
     };
 
     fetchStats();
-    const id = setInterval(fetchStats, 1000);
+    const id = setInterval(fetchStats, 2000);
     return () => {
       unmounted = true;
       clearInterval(id);

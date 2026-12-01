@@ -1,6 +1,9 @@
 use crate::config::WeatherLocation;
 use serde_json::Value;
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 #[cfg(windows)]
 use tauri::AppHandle;
 use tauri::WebviewWindow;
@@ -170,7 +173,31 @@ pub async fn weather_windows_location(
     if access != GeolocationAccessStatus::Allowed {
         return Err("Akses lokasi ditolak. Buka Pengaturan Windows > Privasi & keamanan > Lokasi, atau pilih kota manual.".into());
     }
-    system_location().await
+    cached_system_location(true).await
+}
+
+const LOCATION_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn location_cache() -> &'static Mutex<Option<(WeatherLocation, Instant)>> {
+    static CACHE: OnceLock<Mutex<Option<(WeatherLocation, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+async fn cached_system_location(force: bool) -> Result<WeatherLocation, String> {
+    if !force {
+        if let Ok(guard) = location_cache().lock() {
+            if let Some((location, fetched_at)) = guard.as_ref() {
+                if fetched_at.elapsed() < LOCATION_CACHE_TTL {
+                    return Ok(location.clone());
+                }
+            }
+        }
+    }
+    let fresh = system_location().await?;
+    if let Ok(mut guard) = location_cache().lock() {
+        *guard = Some((fresh.clone(), Instant::now()));
+    }
+    Ok(fresh)
 }
 
 #[cfg(target_os = "linux")]
@@ -180,7 +207,7 @@ async fn system_location() -> Result<WeatherLocation, String> {
     let error = |e: ashpd::Error| format!("Lokasi GNOME tidak tersedia: {e}");
     let portal = LocationProxy::new().await.map_err(error)?;
     let session = portal.create_session(None, None, Some(Accuracy::City)).await.map_err(error)?;
-    let result = tokio::time::timeout(Duration::from_secs(90), async {
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
         let mut updates = portal.receive_location_updated().await.map_err(error)?;
         portal.start(&session, None).await.map_err(error)?.response().map_err(error)?;
         let handle = serde_json::to_value(&session).map_err(|e| e.to_string())?;
@@ -203,14 +230,14 @@ async fn system_location() -> Result<WeatherLocation, String> {
 #[tauri::command]
 pub async fn weather_windows_location(window: WebviewWindow) -> Result<WeatherLocation, String> {
     if window.label() != "settings" { return Err("Pilih lokasi dari pengaturan Torch.".into()); }
-    system_location().await
+    cached_system_location(true).await
 }
 
 #[tauri::command]
 pub async fn weather_get(location: WeatherLocation, follow_windows: bool) -> Result<Value, String> {
     location.validate()?;
     let location = if follow_windows {
-        system_location().await?
+        cached_system_location(false).await?
     } else {
         location
     };
@@ -232,11 +259,22 @@ pub async fn weather_get(location: WeatherLocation, follow_windows: bool) -> Res
 
 #[tauri::command]
 pub fn weather_open_source() -> Result<(), String> {
-    std::process::Command::new(if cfg!(windows) { "explorer.exe" } else { "xdg-open" })
-        .arg("https://open-meteo.com/")
-        .spawn()
-        .map(|_| ())
+    #[cfg(target_os = "linux")]
+    {
+        gtk::gio::AppInfo::launch_default_for_uri(
+            "https://open-meteo.com/",
+            gtk::gio::AppLaunchContext::NONE,
+        )
         .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg("https://open-meteo.com/")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]
