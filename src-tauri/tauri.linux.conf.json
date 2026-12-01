@@ -31,9 +31,7 @@
       "deb": {
         "depends": [
           "xwayland",
-          "wireplumber",
-          "xdg-utils",
-          "libayatana-appindicator3-1"
+          "wireplumber"
         ],
         "files": {
           "/usr/share/gnome-shell/extensions/torch@notchapp/metadata.json": "gnome/torch@notchapp/metadata.json",

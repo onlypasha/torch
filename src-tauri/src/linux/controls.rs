@@ -1,6 +1,11 @@
 use gtk::{gio, glib, prelude::*};
 use serde::Serialize;
-use std::{fs, process::Command, sync::Mutex};
+use std::{
+    fs,
+    process::Command,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,7 +113,8 @@ pub struct Volume {
     muted: bool,
 }
 
-static LAST_MUTED: Mutex<Option<bool>> = Mutex::new(None);
+const MUTE_CACHE_TTL: Duration = Duration::from_secs(2);
+static LAST_MUTED: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 
 #[tauri::command]
 pub async fn volume_get() -> Result<Volume, String> {
@@ -129,7 +135,7 @@ pub async fn volume_get() -> Result<Volume, String> {
         muted: fields.next() == Some("[MUTED]"),
     };
     if let Ok(mut cached) = LAST_MUTED.lock() {
-        *cached = Some(volume.muted);
+        *cached = Some((volume.muted, Instant::now()));
     }
     Ok(volume)
 }
@@ -148,7 +154,12 @@ pub async fn volume_set(level: f32, muted: bool) -> Result<(), String> {
         )?;
         let needs_mute_write = LAST_MUTED
             .lock()
-            .map(|cached| *cached != Some(muted))
+            .map(|cached| {
+                !matches!(
+                    *cached,
+                    Some((prev_muted, at)) if prev_muted == muted && at.elapsed() < MUTE_CACHE_TTL
+                )
+            })
             .unwrap_or(true);
         if needs_mute_write {
             run(
@@ -160,7 +171,7 @@ pub async fn volume_set(level: f32, muted: bool) -> Result<(), String> {
                 ],
             )?;
             if let Ok(mut cached) = LAST_MUTED.lock() {
-                *cached = Some(muted);
+                *cached = Some((muted, Instant::now()));
             }
         }
         Ok(())
